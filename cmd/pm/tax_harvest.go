@@ -35,9 +35,6 @@ func tossTaxHarvest(ctx context.Context, c *container.Container, args []string) 
 	if err != nil {
 		return err
 	}
-	if c.EximClient == nil {
-		return fmt.Errorf("EXIM_AUTH_KEY is required for historical USD/KRW rates")
-	}
 	report, err := services.EstimateTaxHarvest(ctx, client, c.EximClient, strings.TrimSpace(*account), seq, *headroom, int32(*precision), historyTolerance)
 	if err != nil {
 		return fmt.Errorf("tax harvest: %w", err)

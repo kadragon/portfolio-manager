@@ -37,10 +37,10 @@ func TestEstimateTaxHarvest(t *testing.T) {
 				{"symbol":"BADPRICE","marketCountry":"US","currency":"USD","quantity":"1","lastPrice":"0"},
 				{"symbol":"SPLIT","marketCountry":"US","currency":"USD","quantity":"2","lastPrice":"100"},
 				{"symbol":"TIED","marketCountry":"US","currency":"USD","quantity":"1","lastPrice":"100"},
-				{"symbol":"NOFX","marketCountry":"US","currency":"USD","quantity":"1","lastPrice":"100"},
-				{"symbol":"BROKEN","marketCountry":"US","currency":"USD","quantity":"1","lastPrice":"100"},
-				{"symbol":"AAA","marketCountry":"US","currency":"USD","quantity":"3.25","lastPrice":"100"},
-				{"symbol":"AAA","marketCountry":"US","currency":"USD","quantity":"1.75","lastPrice":"100"}
+				{"symbol":"NOFX","marketCountry":"US","currency":"USD","quantity":"1","lastPrice":"100","averagePurchasePrice":"40"},
+				{"symbol":"BROKEN","marketCountry":"US","currency":"USD","quantity":"1","lastPrice":"100","averagePurchasePrice":"40"},
+				{"symbol":"AAA","marketCountry":"US","currency":"USD","quantity":"3.25","lastPrice":"100","averagePurchasePrice":"40"},
+				{"symbol":"AAA","marketCountry":"US","currency":"USD","quantity":"1.75","lastPrice":"100","averagePurchasePrice":"60"}
 			]}}`)
 		case "/api/v1/exchange-rate":
 			if q.Get("dateTime") != "" || q.Get("baseCurrency") != "USD" || q.Get("quoteCurrency") != "KRW" {
@@ -123,9 +123,14 @@ func TestEstimateTaxHarvest(t *testing.T) {
 		t.Fatalf("unexpected report: %+v", report)
 	}
 	aaa := report.Symbols[0]
-	if aaa.Symbol != "AAA" || aaa.Status != "estimated" || aaa.HistoryQuantity == nil || aaa.HistoryQuantity.String() != "5" ||
+	if aaa.Symbol != "AAA" || aaa.Status != "estimated" || aaa.HistoryStatus != "estimated" ||
+		aaa.HistoryQuantity == nil || aaa.HistoryQuantity.String() != "5" ||
 		aaa.FIFO == nil || aaa.MovingAverage == nil || aaa.Warning != "" || aaa.UnknownBasisQuantity != nil {
-		t.Fatalf("AAA lacked estimates: %+v", report)
+		t.Fatalf("AAA lacked estimates: %+v", aaa)
+	}
+	if aaa.TossAverage == nil || aaa.TossAverage.Quantity.String() != "3" ||
+		aaa.TossAverage.CostBasisKRW.String() != "141000" || aaa.TossAverage.GainKRW.String() != "158700" {
+		t.Fatalf("AAA did not size by the quantity-weighted Toss average: %+v", aaa.TossAverage)
 	}
 	if aaa.FIFO.Quantity.String() != "4" || aaa.FIFO.GainKRW.String() != "177300" ||
 		aaa.FIFO.GrossProceedsUSD.String() != "400" || aaa.FIFO.NetProceedsKRW.String() != "399600" ||
@@ -133,10 +138,29 @@ func TestEstimateTaxHarvest(t *testing.T) {
 		aaa.MovingAverage.Quantity.String() != "3" || aaa.MovingAverage.GainKRW.String() != "167550" {
 		t.Fatalf("wrong estimates: %+v", report)
 	}
-	for i, status := range []string{"invalid_holding", "history_unavailable", "basis_unavailable", "history_mismatch", "invalid_history"} {
-		pos := report.Symbols[i+1]
-		if pos.Status != status || pos.Reason == "" || pos.FIFO != nil || pos.MovingAverage != nil {
-			t.Fatalf("unexpected %s result: %+v", status, pos)
+	invalid := report.Symbols[1]
+	if invalid.Status != "invalid_holding" || invalid.Reason == "" || invalid.TossAverage != nil || invalid.HistoryStatus != "" {
+		t.Fatalf("unexpected invalid holding result: %+v", invalid)
+	}
+	for i, want := range []struct {
+		historyStatus string
+		hasTossBasis  bool
+	}{
+		{"history_unavailable", true},
+		{"basis_unavailable", true},
+		{"history_mismatch", false},
+		{"invalid_history", false},
+	} {
+		pos := report.Symbols[i+2]
+		if pos.HistoryStatus != want.historyStatus || pos.HistoryReason == "" || pos.FIFO != nil || pos.MovingAverage != nil {
+			t.Fatalf("unexpected %s result: %+v", want.historyStatus, pos)
+		}
+		if want.hasTossBasis {
+			if pos.Status != "estimated" || pos.TossAverage == nil || pos.TossAverage.GainKRW.String() != "59900" {
+				t.Errorf("expected Toss average despite failed %s: %+v", want.historyStatus, pos)
+			}
+		} else if pos.Status != "basis_unavailable" || pos.Reason == "" || pos.TossAverage != nil {
+			t.Errorf("expected missing Toss basis: %+v", pos)
 		}
 	}
 }
@@ -169,7 +193,7 @@ func TestEstimateTaxHarvestMismatch(t *testing.T) {
 			fmt.Fprint(w, `{"result":{"items":[`)
 			separator := ""
 			for symbol, fixture := range fixtures {
-				fmt.Fprintf(w, `%s{"symbol":%q,"marketCountry":"US","currency":"USD","quantity":%q,"lastPrice":"100"}`,
+				fmt.Fprintf(w, `%s{"symbol":%q,"marketCountry":"US","currency":"USD","quantity":%q,"lastPrice":"100","averagePurchasePrice":"40"}`,
 					separator, symbol, fixture.held)
 				separator = ","
 			}
@@ -231,7 +255,11 @@ func TestEstimateTaxHarvestMismatch(t *testing.T) {
 				if len(pos.AppliedSplits) != 0 {
 					t.Errorf("%s: unexpected split adjustments: %v", pos.Symbol, pos.AppliedSplits)
 				}
-				if pos.Status == "estimated" {
+				if pos.Symbol == "VYM" && (pos.Status != "estimated" || pos.TossAverage == nil ||
+					pos.TossAverage.Quantity.String() != "58" || pos.TossAverage.GainKRW.String() != "3474200") {
+					t.Errorf("VYM should size from all held shares regardless of history: %+v", pos)
+				}
+				if pos.HistoryStatus == "estimated" {
 					estimated = append(estimated, pos.Symbol)
 					if pos.Warning == "" || pos.UnknownBasisQuantity == nil ||
 						pos.UnknownBasisQuantity.String() != fixture.excluded {
@@ -242,7 +270,7 @@ func TestEstimateTaxHarvestMismatch(t *testing.T) {
 						pos.FIFO.CostBasisKRW.String() != "10000" || pos.MovingAverage.CostBasisKRW.String() != "10000" {
 						t.Errorf("%s: want both estimates limited to %s known shares, got %+v", pos.Symbol, fixture.history, pos)
 					}
-				} else if pos.Status != "history_mismatch" || pos.Reason == "" || pos.FIFO != nil ||
+				} else if pos.HistoryStatus != "history_mismatch" || pos.HistoryReason == "" || pos.FIFO != nil ||
 					pos.MovingAverage != nil || pos.Warning != "" || pos.UnknownBasisQuantity != nil {
 					t.Errorf("%s: want history_mismatch without estimates, got %+v", pos.Symbol, pos)
 				}
@@ -314,8 +342,8 @@ func TestEstimateTaxHarvestStockSplit(t *testing.T) {
 		t.Fatalf("unexpected positions: %+v", report.Symbols)
 	}
 	pos := report.Symbols[0]
-	if pos.Status != "estimated" || pos.HistoryQuantity == nil || pos.HistoryQuantity.String() != "344.125203" ||
-		pos.UnknownBasisQuantity != nil {
+	if pos.HistoryStatus != "estimated" || pos.HistoryQuantity == nil || pos.HistoryQuantity.String() != "344.125203" ||
+		pos.UnknownBasisQuantity != nil || pos.Status != "basis_unavailable" || pos.TossAverage != nil {
 		t.Fatalf("SCHD did not reconcile exactly: %+v", pos)
 	}
 	for _, estimate := range []*HarvestEstimate{pos.FIFO, pos.MovingAverage} {
