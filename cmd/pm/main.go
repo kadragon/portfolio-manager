@@ -28,7 +28,8 @@ func main() {
 
 	var c *container.Container
 	var err error
-	if resource == "dashboard" || resource == "snapshot" {
+	if resource == "dashboard" || resource == "snapshot" ||
+		(resource == "toss" && len(args) > 0 && args[0] == "tax-harvest") {
 		c, err = container.NewReadOnly("")
 	} else {
 		c, err = container.New("")

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -185,8 +186,7 @@ func TestGetOrdersLimitOmittedWhenNonPositive(t *testing.T) {
 }
 
 func TestGetOrdersClosedStatusHTTPError(t *testing.T) {
-	// Per the current API spec, status=CLOSED returns a 400
-	// closed-not-supported error; verify parseAPIError surfaces it untouched.
+	// Preserve the diagnostic if an environment rejects CLOSED lookups.
 	srv := tokenOnlyServer(t, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/orders" {
 			w.WriteHeader(http.StatusBadRequest)
@@ -302,5 +302,38 @@ func TestGetOrderHTTPErrorNotFound(t *testing.T) {
 	_, err := client.GetOrder(context.Background(), "7", "missing-order")
 	if err == nil || !strings.Contains(err.Error(), "order-not-found") {
 		t.Fatalf("expected order-not-found error, got %v", err)
+	}
+}
+
+func TestGetClosedOrdersRetriesRateLimitedPage(t *testing.T) {
+	var calls atomic.Int32
+	srv := tokenOnlyServer(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("limit") != "100" {
+			t.Errorf("expected maximum page size, got %s", r.URL)
+		}
+		switch calls.Add(1) {
+		case 1:
+			fmt.Fprint(w, `{"result":{"orders":[{"orderId":"new"}],"hasNext":true,"nextCursor":"older"}}`)
+		case 2:
+			if r.URL.Query().Get("cursor") != "older" {
+				t.Error("missing older cursor")
+			}
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(http.StatusTooManyRequests)
+			fmt.Fprint(w, `{"error":{"code":"rate-limit-exceeded"}}`)
+		case 3:
+			if r.URL.Query().Get("cursor") != "older" {
+				t.Error("retry changed cursor")
+			}
+			fmt.Fprint(w, `{"result":{"orders":[{"orderId":"old"}],"hasNext":false}}`)
+		default:
+			t.Error("unexpected extra request")
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	})
+	client := NewClient(srv.Client(), srv.URL, "cid", "secret")
+	got, err := client.GetClosedOrders(context.Background(), "7", "AAPL")
+	if err != nil || len(got) != 2 || got[0].OrderID != "new" || got[1].OrderID != "old" {
+		t.Fatalf("got orders %+v, err %v", got, err)
 	}
 }

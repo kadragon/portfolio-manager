@@ -22,6 +22,11 @@ type apiErrorResponse struct {
 	} `json:"error"`
 }
 
+type rateLimitError struct {
+	error
+	retryAfter string
+}
+
 // doGet issues an authenticated GET against path, sets query params (empty
 // values are skipped so callers can pass optional filters uniformly) and any
 // extra headers (e.g. X-Tossinvest-Account), and decodes a successful
@@ -112,7 +117,11 @@ func doRequest[T any](c *Client, prefix string, req *http.Request) (T, error) {
 		return zero, fmt.Errorf("%s: read response: %w", prefix, err)
 	}
 	if resp.StatusCode >= 400 {
-		return zero, parseAPIError(prefix, resp.StatusCode, respBody)
+		apiErr := parseAPIError(prefix, resp.StatusCode, respBody)
+		if resp.StatusCode == http.StatusTooManyRequests {
+			return zero, &rateLimitError{error: apiErr, retryAfter: resp.Header.Get("Retry-After")}
+		}
+		return zero, apiErr
 	}
 	if resp.StatusCode == http.StatusNoContent {
 		// cancelConditionalOrder is the one documented 204 No Content

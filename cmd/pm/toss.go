@@ -61,6 +61,8 @@ func runToss(ctx context.Context, c *container.Container, args []string) error {
 		return tossHoldings(ctx, c, rest)
 	case "orders":
 		return tossOrders(ctx, c, rest)
+	case "tax-harvest":
+		return tossTaxHarvest(ctx, c, rest)
 	case "order":
 		return tossOrder(ctx, c, rest)
 	case "conditional-orders":
@@ -107,6 +109,7 @@ account/order data (require -account NAME, resolved to a Toss-linked account):
   accounts
   holdings            -account NAME [-symbol T]
   orders              -account NAME -status OPEN|CLOSED [-symbol T] [-from DATE] [-to DATE] [-cursor C] [-limit N]
+  tax-harvest         -account NAME -headroom-krw KRW [-quantity-decimals 0..6]
   order               -account NAME -order-id ID
   conditional-orders  -account NAME -status OPEN|CLOSED [-symbol T] [-cursor C] [-limit N]
   conditional-order   -account NAME -conditional-order-id ID
