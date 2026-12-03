@@ -21,6 +21,7 @@ type HarvestReport struct {
 	USDKRW           numeric.Decimal   `json:"usd_krw"`
 	SellFeeRate      decimal.Decimal   `json:"sell_fee_rate"`
 	QuantityDecimals int32             `json:"quantity_decimals"`
+	EstimateNotice   string            `json:"estimate_notice"`
 	Symbols          []HarvestPosition `json:"symbols"`
 }
 
@@ -69,7 +70,8 @@ func EstimateTaxHarvest(ctx context.Context, broker *toss.Client, exim *EximClie
 	report := HarvestReport{
 		Account: account, HeadroomKRW: headroom, USDKRW: rate,
 		SellFeeRate: harvestSellFee, QuantityDecimals: quantityDecimals,
-		Symbols: []HarvestPosition{},
+		EstimateNotice: "Estimates use buy fill-date FX, the latest Toss quote and USD/KRW, and an assumed sell commission. Actual settlement gains can exceed the supplied headroom.",
+		Symbols:        []HarvestPosition{},
 	}
 	positions := harvestHoldings(holdings.Items)
 	symbols := make([]string, 0, len(positions))
@@ -87,6 +89,9 @@ func EstimateTaxHarvest(ctx context.Context, broker *toss.Client, exim *EximClie
 			estimateHarvestPosition(ctx, broker, seq, &history, &position, rate.Decimal, decimal.NewFromInt(headroom), quantityDecimals)
 		}
 		report.Symbols = append(report.Symbols, position)
+	}
+	if err := ctx.Err(); err != nil {
+		return HarvestReport{}, fmt.Errorf("estimate tax harvest: %w", err)
 	}
 	return report, nil
 }
@@ -198,6 +203,12 @@ func harvestOrderFills(orders []toss.Order, symbol string) ([]harvestFill, error
 		}
 		return strings.Compare(a.id, b.id)
 	})
+	for i := 1; i < len(fills); i++ {
+		previous, current := fills[i-1], fills[i]
+		if current.at.Equal(previous.at) && current.buy != previous.buy {
+			return nil, fmt.Errorf("buy and sell share a fill timestamp; their basis depends on the unavailable execution order")
+		}
+	}
 	return fills, nil
 }
 

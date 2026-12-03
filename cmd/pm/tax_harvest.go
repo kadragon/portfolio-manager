@@ -13,7 +13,7 @@ import (
 func tossTaxHarvest(ctx context.Context, c *container.Container, args []string) error {
 	fs := flag.NewFlagSet("pm toss tax-harvest", flag.ExitOnError)
 	account := fs.String("account", "", "Toss-linked account name (required)")
-	headroom := fs.Int64("headroom-krw", 0, "remaining gain headroom in whole KRW (required)")
+	headroom := fs.Int64("headroom-krw", 0, "remaining gain headroom in whole KRW (required); actual settlement gain may exceed the estimate")
 	precision := fs.Int("quantity-decimals", 0, "decimal places for estimated share quantities (0–6)")
 	if err := parseFlags(fs, args); err != nil {
 		return err

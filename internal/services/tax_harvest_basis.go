@@ -86,7 +86,6 @@ func sizeHarvest(lots []harvestLot, price, fx, capKRW decimal.Decimal, scale int
 }
 
 func harvestSegmentQuantity(start, end decimal.Decimal, startGain, slope, capKRW *big.Rat, scale int32) (decimal.Decimal, bool) {
-	// Include both segment endpoints if they lie on the quantity grid.
 	factor := decimal.New(1, scale)
 	low := start.Mul(factor).Ceil()
 	high := end.Mul(factor).Floor()

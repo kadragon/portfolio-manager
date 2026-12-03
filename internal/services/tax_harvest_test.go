@@ -33,6 +33,7 @@ func TestEstimateTaxHarvest(t *testing.T) {
 				{"symbol":"ZERO","marketCountry":"US","currency":"USD","quantity":"0","lastPrice":"100"},
 				{"symbol":"BADPRICE","marketCountry":"US","currency":"USD","quantity":"1","lastPrice":"0"},
 				{"symbol":"SPLIT","marketCountry":"US","currency":"USD","quantity":"2","lastPrice":"100"},
+				{"symbol":"TIED","marketCountry":"US","currency":"USD","quantity":"1","lastPrice":"100"},
 				{"symbol":"NOFX","marketCountry":"US","currency":"USD","quantity":"1","lastPrice":"100"},
 				{"symbol":"BROKEN","marketCountry":"US","currency":"USD","quantity":"1","lastPrice":"100"},
 				{"symbol":"AAA","marketCountry":"US","currency":"USD","quantity":"3.25","lastPrice":"100"},
@@ -69,6 +70,13 @@ func TestEstimateTaxHarvest(t *testing.T) {
 			case "SPLIT", "NOFX":
 				fmt.Fprintf(w, `{"result":{"orders":[{"orderId":"buy","symbol":%q,"side":"BUY","currency":"USD",
 					"execution":{"filledQuantity":"1","filledAmount":"10","commission":"0","filledAt":"2026-02-01T12:00:00Z"}}],"hasNext":false}}`, q.Get("symbol"))
+			case "TIED":
+				fmt.Fprint(w, `{"result":{"orders":[
+					{"orderId":"buy","symbol":"TIED","side":"BUY","currency":"USD","orderedAt":"2026-01-05T09:00:00Z",
+					 "execution":{"filledQuantity":"2","filledAmount":"10","commission":"0","filledAt":"2026-01-05T11:00:00Z"}},
+					{"orderId":"sell","symbol":"TIED","side":"SELL","currency":"USD","orderedAt":"2026-01-05T10:00:00Z",
+					 "execution":{"filledQuantity":"1","filledAt":"2026-01-05T11:00:00Z"}}
+				],"hasNext":false}}`)
 			case "BROKEN":
 				fmt.Fprint(w, `{"result":{"orders":[],"hasNext":true,"nextCursor":"repeat"}}`)
 			default:
@@ -108,7 +116,7 @@ func TestEstimateTaxHarvest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if report.Account != "TOSS" || report.HeadroomKRW != 180000 || report.USDKRW.String() != "1000" || len(report.Symbols) != 5 {
+	if report.Account != "TOSS" || report.HeadroomKRW != 180000 || report.USDKRW.String() != "1000" || len(report.Symbols) != 6 {
 		t.Fatalf("unexpected report: %+v", report)
 	}
 	aaa := report.Symbols[0]
@@ -122,7 +130,7 @@ func TestEstimateTaxHarvest(t *testing.T) {
 		aaa.MovingAverage.Quantity.String() != "3" || aaa.MovingAverage.GainKRW.String() != "167550" {
 		t.Fatalf("wrong estimates: %+v", report)
 	}
-	for i, status := range []string{"invalid_holding", "history_unavailable", "basis_unavailable", "history_mismatch"} {
+	for i, status := range []string{"invalid_holding", "history_unavailable", "basis_unavailable", "history_mismatch", "invalid_history"} {
 		pos := report.Symbols[i+1]
 		if pos.Status != status || pos.Reason == "" || pos.FIFO != nil || pos.MovingAverage != nil {
 			t.Fatalf("unexpected %s result: %+v", status, pos)

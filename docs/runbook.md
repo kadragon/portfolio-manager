@@ -36,9 +36,9 @@ Each row is an independent alternative for the full headroom. The FIFO and
 moving weighted-average scenarios both report estimated share quantity, gross
 and net USD/KRW proceeds, KRW basis, gain, and unused headroom. Each scenario
 selects the feasible quantity with the greatest positive gain within the cap,
-using whole shares by default. Use `-quantity-decimals 0..6` to model a finer
-quantity increment. A quantity of zero means no positive gain fits. A
-fractional estimate uses the requested calculation precision and does not
+using whole shares by default. Set `-quantity-decimals N` to a value from 0 to
+6 to model a finer quantity increment. A quantity of zero means no positive
+gain fits. A fractional estimate uses the requested calculation precision and does not
 validate fractional order eligibility or the currently sellable quantity.
 
 Each buy uses the order's filled USD amount plus commission, converted at
@@ -50,8 +50,13 @@ timestamp. A hypothetical sale uses the holding's last price, current Toss
 USD/KRW and a 0.1% sell commission. These inputs approximate the
 [settlement-date exchange rate used for tax calculations](https://www.law.go.kr/lsLinkProc.do?chrClsCd=010202&joLnkStr=%EC%A0%9C178%EC%A1%B0%EC%9D%985&joNo=017805000&lsNm=%EC%86%8C%EB%93%9D%EC%84%B8%EB%B2%95+%EC%8B%9C%ED%96%89%EB%A0%B9&mode=2).
 
+Actual settlement gains can exceed the supplied headroom when execution
+prices, exchange rates, or costs differ from the estimate.
+
 Rows with unavailable inputs or quantities that fail reconciliation include a
-status and reason. Transfers, splits, open fills, and
+status and reason. The command also flags buys and sells that share a fill
+timestamp, since their execution order affects the reconstructed basis.
+Transfers, splits, open fills, and
 [orders outside the API's coverage](https://developers.tossinvest.com/docs/order-history)
 can make the order history incomplete. Matching quantities alone cannot detect
 offsetting events or confirm the broker's tax basis.

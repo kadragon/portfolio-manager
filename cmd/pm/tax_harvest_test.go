@@ -48,7 +48,8 @@ func TestTossTaxHarvest(t *testing.T) {
 		t.Fatal(err)
 	}
 	if report.Account != "TOSS" || report.HeadroomKRW != 180000 || report.QuantityDecimals != 3 ||
-		report.USDKRW.String() != "1000" || report.Symbols == nil || len(report.Symbols) != 0 {
+		report.USDKRW.String() != "1000" || !strings.Contains(report.EstimateNotice, "Actual settlement gains") ||
+		report.Symbols == nil || len(report.Symbols) != 0 {
 		t.Fatalf("unexpected report: %s", output)
 	}
 }
