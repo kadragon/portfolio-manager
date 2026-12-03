@@ -53,6 +53,17 @@ USD/KRW and a 0.1% sell commission. These inputs approximate the
 Actual settlement gains can exceed the supplied headroom when execution
 prices, exchange rates, or costs differ from the estimate.
 
+The [split table](../internal/services/tax_harvest_splits.go) records
+[SCHD's 3-for-1 split](https://www.schwabassetmanagement.com/products/schd),
+with October 11, 2024 as the first day of post-split trading. Before
+reconciliation, the command multiplies earlier buy and sell quantities by
+three, using midnight US Eastern on that day as the cutoff. Each buy keeps
+its total USD cost, including commission, and its original Korean FX date,
+so its per-share basis falls to one third. Fills at or after the cutoff are
+already in post-split units. A symbol row with adjusted fills lists the
+events in `applied_splits`, with an `effective_at` timestamp and a `ratio`
+expressing new shares per old share.
+
 Rows with unavailable inputs or quantities that fail reconciliation include a
 status and reason. When holdings exceed a positive, non-oversold history
 quantity by at most 0.01 share, the row can still be estimated. Its
@@ -65,7 +76,7 @@ The report echoes the applied value as `history_tolerance`. Larger excesses,
 history quantities above holdings, oversold histories, and histories with no
 remaining shares stay `history_mismatch`. The command also flags buys and sells that share a fill
 timestamp, since their execution order affects the reconstructed basis.
-Transfers, splits, open fills, and
+Transfers, unlisted corporate actions, open fills, and
 [orders outside the API's coverage](https://developers.tossinvest.com/docs/order-history)
 can make the order history incomplete. Matching quantities alone cannot detect
 offsetting events or confirm the broker's tax basis.

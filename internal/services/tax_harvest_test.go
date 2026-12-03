@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -148,7 +149,8 @@ func TestEstimateTaxHarvestMismatch(t *testing.T) {
 		"SPY":      {"6.546644", "6.540773", "0.005871"},
 		"BOUNDARY": {"1.01", "1", "0.01"},
 		"SCHD":     {"1.010001", "1", ""},
-		"VYM":      {"1", "1.000001", ""},
+		"EXCESS":   {"1", "1.000001", ""},
+		"VYM":      {"58", "1", ""},
 		"NOLOTS":   {"0.001", "0", ""},
 		"OVERSOLD": {"1.001", "1", ""},
 	}
@@ -226,6 +228,9 @@ func TestEstimateTaxHarvestMismatch(t *testing.T) {
 				if pos.HistoryQuantity == nil || pos.HistoryQuantity.String() != fixture.history {
 					t.Errorf("%s: unexpected history quantity: %v", pos.Symbol, pos.HistoryQuantity)
 				}
+				if len(pos.AppliedSplits) != 0 {
+					t.Errorf("%s: unexpected split adjustments: %v", pos.Symbol, pos.AppliedSplits)
+				}
 				if pos.Status == "estimated" {
 					estimated = append(estimated, pos.Symbol)
 					if pos.Warning == "" || pos.UnknownBasisQuantity == nil ||
@@ -246,5 +251,84 @@ func TestEstimateTaxHarvestMismatch(t *testing.T) {
 				t.Errorf("estimated %q, want %q", got, tc.estimated)
 			}
 		})
+	}
+}
+
+func TestEstimateTaxHarvestStockSplit(t *testing.T) {
+	broker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/oauth2/token" {
+			fmt.Fprint(w, `{"access_token":"fixture","token_type":"Bearer","expires_in":3600}`)
+			return
+		}
+		if r.Method != http.MethodGet {
+			t.Errorf("non-read broker request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		switch r.URL.Path {
+		case "/api/v1/holdings":
+			fmt.Fprint(w, `{"result":{"items":[
+				{"symbol":"SCHD","marketCountry":"US","currency":"USD","quantity":"344.125203","lastPrice":"100"}
+			]}}`)
+		case "/api/v1/exchange-rate":
+			fmt.Fprint(w, `{"result":{"baseCurrency":"USD","quoteCurrency":"KRW","rate":"1000"}}`)
+		case "/api/v1/orders":
+			q := r.URL.Query()
+			if q.Get("symbol") != "SCHD" || q.Get("status") != "CLOSED" {
+				t.Errorf("unexpected orders query: %v", q)
+			}
+			// The pre-split sale is October 10 in New York and October 11 in UTC.
+			fmt.Fprint(w, `{"result":{"orders":[
+				{"orderId":"post-buy","symbol":"SCHD","side":"BUY","currency":"USD","orderedAt":"2024-10-10T15:00:00Z",
+				 "execution":{"filledQuantity":"63.758709","filledAmount":"1274.17418","commission":"1","filledAt":"2024-10-11T04:00:00Z"}},
+				{"orderId":"pre-sell","symbol":"SCHD","side":"SELL","currency":"USD",
+				 "execution":{"filledQuantity":"1","filledAt":"2024-10-11T01:00:00Z"}},
+				{"orderId":"pre-buy","symbol":"SCHD","side":"BUY","currency":"USD",
+				 "execution":{"filledQuantity":"94.455498","filledAmount":"2832.66494","commission":"1","filledAt":"2024-10-10T14:00:00Z"}}
+			]}}`)
+		default:
+			t.Errorf("unexpected broker endpoint: %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(broker.Close)
+	exim := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Query().Get("searchdate") {
+		case "20241010":
+			fmt.Fprint(w, `[{"result":1,"cur_unit":"USD","deal_bas_r":"1000"}]`)
+		case "20241011":
+			fmt.Fprint(w, `[{"result":1,"cur_unit":"USD","deal_bas_r":"1200"}]`)
+		default:
+			t.Errorf("expected buy date in Korea, got %s", r.URL)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	t.Cleanup(exim.Close)
+	client := toss.NewClient(broker.Client(), broker.URL, "client", "fixture")
+	eximClient := &EximClient{HTTPClient: exim.Client(), BaseURL: exim.URL, AuthKey: "fixture"}
+	report, err := EstimateTaxHarvest(context.Background(), client, eximClient, "TOSS", "123", 50000000, 6, decimal.Zero)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(report.Symbols) != 1 {
+		t.Fatalf("unexpected positions: %+v", report.Symbols)
+	}
+	pos := report.Symbols[0]
+	if pos.Status != "estimated" || pos.HistoryQuantity == nil || pos.HistoryQuantity.String() != "344.125203" ||
+		pos.UnknownBasisQuantity != nil {
+		t.Fatalf("SCHD did not reconcile exactly: %+v", pos)
+	}
+	for _, estimate := range []*HarvestEstimate{pos.FIFO, pos.MovingAverage} {
+		// 93.455498 * $30 * 1000 + 63.758709 * $20 * 1200.
+		if estimate == nil || estimate.Quantity.String() != "344.125203" || estimate.CostBasisKRW.String() != "4333873.956" {
+			t.Errorf("SCHD quantity or basis changed: %+v", estimate)
+		}
+	}
+	output, err := json.Marshal(pos)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(output), `"applied_splits":[{"effective_at":"2024-10-11T04:00:00Z","ratio":"3"}]`) {
+		t.Errorf("SCHD split missing from output: %s", output)
 	}
 }
