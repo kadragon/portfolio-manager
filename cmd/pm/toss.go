@@ -109,7 +109,7 @@ account/order data (require -account NAME, resolved to a Toss-linked account):
   accounts
   holdings            -account NAME [-symbol T]
   orders              -account NAME -status OPEN|CLOSED [-symbol T] [-from DATE] [-to DATE] [-cursor C] [-limit N]
-  tax-harvest         -account NAME -headroom-krw KRW [-quantity-decimals 0..6]
+  tax-harvest         -account NAME -headroom-krw KRW [-quantity-decimals 0..6] [-history-tolerance SHARES]
   order               -account NAME -order-id ID
   conditional-orders  -account NAME -status OPEN|CLOSED [-symbol T] [-cursor C] [-limit N]
   conditional-order   -account NAME -conditional-order-id ID

@@ -21,19 +21,22 @@ type HarvestReport struct {
 	USDKRW           numeric.Decimal   `json:"usd_krw"`
 	SellFeeRate      decimal.Decimal   `json:"sell_fee_rate"`
 	QuantityDecimals int32             `json:"quantity_decimals"`
+	HistoryTolerance decimal.Decimal   `json:"history_tolerance"`
 	EstimateNotice   string            `json:"estimate_notice"`
 	Symbols          []HarvestPosition `json:"symbols"`
 }
 
 type HarvestPosition struct {
-	Symbol          string           `json:"symbol"`
-	HeldQuantity    *decimal.Decimal `json:"held_quantity,omitempty"`
-	HistoryQuantity *decimal.Decimal `json:"history_quantity,omitempty"`
-	LastPriceUSD    *decimal.Decimal `json:"last_price_usd,omitempty"`
-	Status          string           `json:"status"`
-	Reason          string           `json:"reason,omitempty"`
-	FIFO            *HarvestEstimate `json:"fifo,omitempty"`
-	MovingAverage   *HarvestEstimate `json:"moving_average,omitempty"`
+	Symbol               string           `json:"symbol"`
+	HeldQuantity         *decimal.Decimal `json:"held_quantity,omitempty"`
+	HistoryQuantity      *decimal.Decimal `json:"history_quantity,omitempty"`
+	UnknownBasisQuantity *decimal.Decimal `json:"unknown_basis_quantity,omitempty"`
+	LastPriceUSD         *decimal.Decimal `json:"last_price_usd,omitempty"`
+	Status               string           `json:"status"`
+	Reason               string           `json:"reason,omitempty"`
+	Warning              string           `json:"warning,omitempty"`
+	FIFO                 *HarvestEstimate `json:"fifo,omitempty"`
+	MovingAverage        *HarvestEstimate `json:"moving_average,omitempty"`
 }
 
 type HarvestEstimate struct {
@@ -57,7 +60,7 @@ type harvestFill struct {
 }
 
 // EstimateTaxHarvest uses the same independent headroom for each US symbol.
-func EstimateTaxHarvest(ctx context.Context, broker *toss.Client, exim *EximClient, account, seq string, headroom int64, quantityDecimals int32) (HarvestReport, error) {
+func EstimateTaxHarvest(ctx context.Context, broker *toss.Client, exim *EximClient, account, seq string, headroom int64, quantityDecimals int32, historyTolerance decimal.Decimal) (HarvestReport, error) {
 	holdings, err := broker.GetHoldings(ctx, seq, "")
 	if err != nil {
 		return HarvestReport{}, fmt.Errorf("read holdings: %w", err)
@@ -69,7 +72,7 @@ func EstimateTaxHarvest(ctx context.Context, broker *toss.Client, exim *EximClie
 
 	report := HarvestReport{
 		Account: account, HeadroomKRW: headroom, USDKRW: rate,
-		SellFeeRate: harvestSellFee, QuantityDecimals: quantityDecimals,
+		SellFeeRate: harvestSellFee, QuantityDecimals: quantityDecimals, HistoryTolerance: historyTolerance,
 		EstimateNotice: "Estimates use buy fill-date FX, the latest Toss quote and USD/KRW, and an assumed sell commission. Actual settlement gains can exceed the supplied headroom.",
 		Symbols:        []HarvestPosition{},
 	}
@@ -86,7 +89,7 @@ func EstimateTaxHarvest(ctx context.Context, broker *toss.Client, exim *EximClie
 		}
 		position := positions[symbol]
 		if position.Status == "" {
-			estimateHarvestPosition(ctx, broker, seq, &history, &position, rate.Decimal, decimal.NewFromInt(headroom), quantityDecimals)
+			estimateHarvestPosition(ctx, broker, seq, &history, &position, rate.Decimal, decimal.NewFromInt(headroom), quantityDecimals, historyTolerance)
 		}
 		report.Symbols = append(report.Symbols, position)
 	}
@@ -131,7 +134,7 @@ func harvestHoldings(holdings []toss.HoldingsItem) map[string]HarvestPosition {
 	return positions
 }
 
-func estimateHarvestPosition(ctx context.Context, broker *toss.Client, seq string, history *harvestRates, pos *HarvestPosition, rate, headroom decimal.Decimal, quantityDecimals int32) {
+func estimateHarvestPosition(ctx context.Context, broker *toss.Client, seq string, history *harvestRates, pos *HarvestPosition, rate, headroom decimal.Decimal, quantityDecimals int32, historyTolerance decimal.Decimal) {
 	orders, err := broker.GetClosedOrders(ctx, seq, pos.Symbol)
 	if err != nil {
 		pos.Status, pos.Reason = "history_unavailable", err.Error()
@@ -144,7 +147,8 @@ func estimateHarvestPosition(ctx context.Context, broker *toss.Client, seq strin
 	}
 	qty, oversold, start := reconcileHarvestFills(fills)
 	pos.HistoryQuantity = &qty
-	if oversold || !qty.Equal(*pos.HeldQuantity) {
+	excess := pos.HeldQuantity.Sub(qty)
+	if oversold || !qty.IsPositive() || excess.IsNegative() || excess.GreaterThan(historyTolerance) {
 		pos.Status = "history_mismatch"
 		pos.Reason = "closed orders do not reconcile with holdings; history may omit fills, transfers or corporate actions"
 		return
@@ -154,6 +158,10 @@ func estimateHarvestPosition(ctx context.Context, broker *toss.Client, seq strin
 	if err != nil {
 		pos.Status, pos.Reason = "basis_unavailable", err.Error()
 		return
+	}
+	if excess.IsPositive() {
+		pos.UnknownBasisQuantity = &excess
+		pos.Warning = "Unexplained holding quantity has unknown basis and is excluded from both estimates. Its actual FIFO order may differ."
 	}
 	pos.Status = "estimated"
 	pos.FIFO = sizeHarvest(fifo, *pos.LastPriceUSD, rate, headroom, quantityDecimals)

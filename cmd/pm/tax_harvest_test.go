@@ -40,17 +40,30 @@ func TestTossTaxHarvest(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	output := captureDashboardOutput(t, func() error {
-		return runToss(ctx, c, []string{"tax-harvest", "-account", "TOSS", "-headroom-krw", "180000", "-quantity-decimals", "3"})
-	})
-	var report services.HarvestReport
-	if err := json.Unmarshal(output, &report); err != nil {
-		t.Fatal(err)
-	}
-	if report.Account != "TOSS" || report.HeadroomKRW != 180000 || report.QuantityDecimals != 3 ||
-		report.USDKRW.String() != "1000" || !strings.Contains(report.EstimateNotice, "Actual settlement gains") ||
-		report.Symbols == nil || len(report.Symbols) != 0 {
-		t.Fatalf("unexpected report: %s", output)
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"default", nil, "0.01"},
+		{"strict", []string{"-history-tolerance", "0"}, "0"},
+		{"custom", []string{"-history-tolerance", "0.001"}, "0.001"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			output := captureDashboardOutput(t, func() error {
+				args := []string{"tax-harvest", "-account", "TOSS", "-headroom-krw", "180000", "-quantity-decimals", "3"}
+				return runToss(ctx, c, append(args, tc.args...))
+			})
+			var report services.HarvestReport
+			if err := json.Unmarshal(output, &report); err != nil {
+				t.Fatal(err)
+			}
+			if report.Account != "TOSS" || report.HeadroomKRW != 180000 || report.QuantityDecimals != 3 ||
+				report.HistoryTolerance.String() != tc.want || report.USDKRW.String() != "1000" ||
+				!strings.Contains(report.EstimateNotice, "Actual settlement gains") || report.Symbols == nil || len(report.Symbols) != 0 {
+				t.Fatalf("unexpected report: %s", output)
+			}
+		})
 	}
 }
 
@@ -67,6 +80,12 @@ func TestTossTaxHarvestInput(t *testing.T) {
 	} {
 		if err := runToss(context.Background(), c, append([]string{"tax-harvest"}, args...)); err == nil || !strings.Contains(err.Error(), "positive -headroom") {
 			t.Errorf("args %v: got %v, want validation error", args, err)
+		}
+	}
+	for _, tolerance := range []string{"-0.001", "NaN", "Inf", "1e2147483647"} {
+		args := []string{"tax-harvest", "-account", "TOSS", "-headroom-krw", "1", "-history-tolerance", tolerance}
+		if err := runToss(context.Background(), c, args); err == nil || !strings.Contains(err.Error(), "-history-tolerance") {
+			t.Errorf("tolerance %q: got %v, want validation error", tolerance, err)
 		}
 	}
 }
