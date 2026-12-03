@@ -30,6 +30,7 @@ type HarvestPosition struct {
 	Symbol               string           `json:"symbol"`
 	HeldQuantity         *decimal.Decimal `json:"held_quantity,omitempty"`
 	HistoryQuantity      *decimal.Decimal `json:"history_quantity,omitempty"`
+	AppliedSplits        []HarvestSplit   `json:"applied_splits,omitempty"`
 	UnknownBasisQuantity *decimal.Decimal `json:"unknown_basis_quantity,omitempty"`
 	LastPriceUSD         *decimal.Decimal `json:"last_price_usd,omitempty"`
 	Status               string           `json:"status"`
@@ -145,6 +146,7 @@ func estimateHarvestPosition(ctx context.Context, broker *toss.Client, seq strin
 		pos.Status, pos.Reason = "invalid_history", err.Error()
 		return
 	}
+	pos.AppliedSplits = adjustHarvestSplits(pos.Symbol, fills)
 	qty, oversold, start := reconcileHarvestFills(fills)
 	pos.HistoryQuantity = &qty
 	excess := pos.HeldQuantity.Sub(qty)
