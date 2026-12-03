@@ -23,15 +23,18 @@ func TestTossTaxHarvest(t *testing.T) {
 			if r.Header.Get("X-Tossinvest-Account") != "123" {
 				t.Error("holdings requested for wrong account")
 			}
-			fmt.Fprint(w, holdingsOverviewJSON)
+			fmt.Fprint(w, `{"result":{"items":[
+				{"symbol":"QQQ","marketCountry":"US","currency":"USD","quantity":"4.4",
+				 "lastPrice":"665.86","averagePurchasePrice":"391.434591"}
+			]}}`)
 		case "/api/v1/exchange-rate":
-			fmt.Fprint(w, `{"result":{"baseCurrency":"USD","quoteCurrency":"KRW","rate":"1000"}}`)
+			fmt.Fprint(w, `{"result":{"baseCurrency":"USD","quoteCurrency":"KRW","rate":"1324.62"}}`)
 		default:
 			t.Errorf("unexpected broker endpoint: %s", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
 		}
 	})
-	c.EximClient = &services.EximClient{}
+	c.EximClient = nil
 	acc, err := c.Accounts.Create(ctx, "TOSS", numeric.Zero)
 	if err != nil {
 		t.Fatal(err)
@@ -51,17 +54,32 @@ func TestTossTaxHarvest(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			output := captureDashboardOutput(t, func() error {
-				args := []string{"tax-harvest", "-account", "TOSS", "-headroom-krw", "180000", "-quantity-decimals", "3"}
+				args := []string{"tax-harvest", "-account", "TOSS", "-headroom-krw", "2119802", "-quantity-decimals", "3"}
 				return runToss(ctx, c, append(args, tc.args...))
 			})
 			var report services.HarvestReport
 			if err := json.Unmarshal(output, &report); err != nil {
 				t.Fatal(err)
 			}
-			if report.Account != "TOSS" || report.HeadroomKRW != 180000 || report.QuantityDecimals != 3 ||
-				report.HistoryTolerance.String() != tc.want || report.USDKRW.String() != "1000" ||
-				!strings.Contains(report.EstimateNotice, "Actual settlement gains") || report.Symbols == nil || len(report.Symbols) != 0 {
+			if report.Account != "TOSS" || report.HeadroomKRW != 2119802 || report.QuantityDecimals != 3 ||
+				report.HistoryTolerance.String() != tc.want || report.USDKRW.String() != "1324.62" ||
+				report.RecommendedMethod != "toss_average" || !strings.Contains(report.EstimateNotice, "may diverge") ||
+				!strings.Contains(report.EstimateNotice, "Actual settlement gains") || len(report.Symbols) != 1 ||
+				!strings.Contains(string(output), `"toss_average":`) {
 				t.Fatalf("unexpected report: %s", output)
+			}
+			pos := report.Symbols[0]
+			if pos.Symbol != "QQQ" || pos.Status != "estimated" || pos.HistoryStatus != "basis_unavailable" ||
+				!strings.Contains(pos.HistoryReason, "EXIM_AUTH_KEY") || pos.FIFO != nil || pos.MovingAverage != nil ||
+				pos.TossAverage == nil {
+				t.Fatalf("unexpected QQQ position: %s", output)
+			}
+			// The 0.1% fee estimates net USD 2,926.854216 vs. the observed USD 2,926.81.
+			estimate := pos.TossAverage
+			if estimate.Quantity.String() != "4.4" || estimate.NetProceedsUSD.String() != "2926.854216" ||
+				estimate.CostBasisKRW.String() != "2281409.18689385" || estimate.GainKRW.String() != "1595560.44470407" ||
+				estimate.UnusedHeadroomKRW.String() != "524241.55529593" {
+				t.Fatalf("unexpected QQQ estimate: %+v", estimate)
 			}
 		})
 	}

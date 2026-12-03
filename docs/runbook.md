@@ -27,21 +27,35 @@ go run ./cmd/pm dashboard               # 포트폴리오 요약
 go run ./cmd/pm toss tax-harvest -account TOSS -headroom-krw 2119802
 ```
 
-Use a Toss-linked account and its remaining gain headroom in whole KRW. Set
-`EXIM_AUTH_KEY` for historical USD/KRW rates. The command reads current US
-holdings and USD/KRW from Toss and follows every page of CLOSED orders for
-each holding. It uses a read-only database connection and places no orders.
+Use a Toss-linked account and its remaining gain headroom in whole KRW. The
+command reads current US holdings and USD/KRW from Toss. It uses a read-only
+database connection and places no orders.
 
-Each row is an independent alternative for the full headroom. The FIFO and
-moving weighted-average scenarios both report estimated share quantity, gross
-and net USD/KRW proceeds, KRW basis, gain, and unused headroom. Each scenario
-selects the feasible quantity with the greatest positive gain within the cap,
+The report recommends `toss_average` to approximate the gain displayed by
+Toss. It values the USD `averagePurchasePrice` from holdings at the current
+Toss USD/KRW rate and subtracts that basis from net sale proceeds in KRW.
+This estimate uses the full held quantity and works with incomplete order
+history or without `EXIM_AUTH_KEY`.
+
+In the observed QQQ sale on December 3, 2026, 4.4 shares at USD 665.86
+netted USD 2,926.81. Using the USD 391.434591 average purchase price and
+approximately KRW 1,324.62/USD gives a gain of KRW 1,595,502 and leaves
+KRW 524,300 of the KRW 2,119,802 headroom. Toss showed about KRW 530,000
+remaining. The FIFO estimate of KRW 2,083,381 was about KRW 490,000 higher
+than the Toss-based estimate. Moving average with buy-date FX gave KRW 1,515,449.
+
+Each row is an independent alternative for the full headroom. Each method
+reports estimated share quantity, gross and net USD/KRW proceeds, KRW basis,
+gain, and unused headroom. It selects the quantity with the greatest positive gain within the cap,
 using whole shares by default. Set `-quantity-decimals N` to a value from 0 to
 6 to model a finer quantity increment. A quantity of zero means no positive
 gain fits. A fractional estimate uses the requested calculation precision and does not
 validate fractional order eligibility or the currently sellable quantity.
 
-Each buy uses the order's filled USD amount plus commission, converted at
+The secondary `fifo` and `moving_average` estimates can diverge from the gain
+displayed by Toss. With `EXIM_AUTH_KEY` configured, the command follows every
+page of CLOSED orders for each holding. Each buy uses the order's filled USD
+amount plus commission, converted at
 the [EXIM deal base rate](https://www.data.go.kr/data/3068846/openapi.do) on its
 reported fill date in Korea. When that date has no publication, the most recent
 published rate within the prior six days is used. Toss reports one aggregated
@@ -64,9 +78,11 @@ already in post-split units. A symbol row with adjusted fills lists the
 events in `applied_splits`, with an `effective_at` timestamp and a `ratio`
 expressing new shares per old share.
 
-Rows with unavailable inputs or quantities that fail reconciliation include a
-status and reason. When holdings exceed a positive, non-oversold history
-quantity by at most 0.01 share, the row can still be estimated. Its
+The `status` and `reason` fields describe the primary estimate. Read
+`history_status` and `history_reason` for the comparison methods, including
+unavailable inputs and failed reconciliation. When holdings exceed a positive,
+non-oversold history quantity by at most 0.01 share, the comparisons can still
+be estimated. The row's
 `unknown_basis_quantity` and `warning` fields report the excluded shares.
 Both FIFO and moving-average sizing use only shares with a reconstructed
 basis. The unknown shares may have a different place in the broker's FIFO
