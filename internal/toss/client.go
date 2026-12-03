@@ -138,7 +138,7 @@ func (c *Client) fetchCashBalances(
 	if usd.IsZero() {
 		return krw, krw, usd, nil, nil
 	}
-	rate, err := c.usdKRWRateDecimal(ctx)
+	rate, err := c.GetUSDKRWRate(ctx)
 	if err != nil {
 		return numeric.Decimal{}, numeric.Decimal{}, numeric.Decimal{}, nil, err
 	}
@@ -161,7 +161,8 @@ func (c *Client) buyingPowerDecimal(ctx context.Context, accountSeq, currency st
 	return power, nil
 }
 
-func (c *Client) usdKRWRateDecimal(ctx context.Context) (numeric.Decimal, error) {
+// GetUSDKRWRate fetches and validates the current USD-to-KRW rate.
+func (c *Client) GetUSDKRWRate(ctx context.Context) (numeric.Decimal, error) {
 	resp, err := c.GetExchangeRate(ctx, "USD", "KRW", time.Time{})
 	if err != nil {
 		return numeric.Decimal{}, err

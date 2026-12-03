@@ -2,8 +2,11 @@ package toss
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -56,10 +59,7 @@ type PaginatedOrderResponse struct {
 
 // GetOrders lists orders for accountSeq filtered by params.Status (required).
 //
-// Per the API spec, status=OPEN returns the full open-order list (limit and
-// cursor are ignored); status=CLOSED currently returns a 400
-// "closed-not-supported" error despite otherwise-documented pagination
-// params — this is expected server behavior today, not a bug in this client.
+// Status OPEN returns open orders and CLOSED supports cursor pagination.
 func (c *Client) GetOrders(ctx context.Context, accountSeq string, params OrderListParams) (PaginatedOrderResponse, error) {
 	query := map[string]string{
 		"status": params.Status,
@@ -73,6 +73,57 @@ func (c *Client) GetOrders(ctx context.Context, accountSeq string, params OrderL
 	}
 	headers := map[string]string{"X-Tossinvest-Account": accountSeq}
 	return doGet[PaginatedOrderResponse](ctx, c, "toss orders", "/api/v1/orders", query, headers)
+}
+
+// GetClosedOrders returns all pages for a symbol. A malformed cursor fails
+// the lookup so callers cannot mistake a partial history for a complete one.
+func (c *Client) GetClosedOrders(ctx context.Context, accountSeq, symbol string) ([]Order, error) {
+	params := OrderListParams{Status: "CLOSED", Symbol: symbol, Limit: 100}
+	seen := make(map[string]bool)
+	var orders []Order
+	for {
+		page, err := c.getClosedOrderPage(ctx, accountSeq, params)
+		if err != nil {
+			return nil, fmt.Errorf("closed orders for %s: %w", symbol, err)
+		}
+		if page.Orders == nil {
+			return nil, fmt.Errorf("closed orders for %s: response omitted the orders array", symbol)
+		}
+		orders = append(orders, page.Orders...)
+		if !page.HasNext {
+			return orders, nil
+		}
+		if page.NextCursor == nil || strings.TrimSpace(*page.NextCursor) == "" || seen[*page.NextCursor] {
+			return nil, fmt.Errorf("closed orders for %s: missing or repeated page cursor", symbol)
+		}
+		params.Cursor = *page.NextCursor
+		seen[params.Cursor] = true
+	}
+}
+
+func (c *Client) getClosedOrderPage(ctx context.Context, accountSeq string, params OrderListParams) (PaginatedOrderResponse, error) {
+	const maxRetries = 3
+	for attempt := 0; ; attempt++ {
+		page, err := c.GetOrders(ctx, accountSeq, params)
+		var limited *rateLimitError
+		if attempt == maxRetries || !errors.As(err, &limited) {
+			if err != nil {
+				return PaginatedOrderResponse{}, fmt.Errorf("read order page: %w", err)
+			}
+			return page, nil
+		}
+		retryAfter, _ := time.ParseDuration(limited.retryAfter + "s")
+		if retryAfter > 30*time.Second {
+			return PaginatedOrderResponse{}, fmt.Errorf("order history retry delay exceeds 30 seconds: %w", err)
+		}
+		timer := time.NewTimer(max(time.Second<<attempt, retryAfter))
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return PaginatedOrderResponse{}, fmt.Errorf("retry order page: %w", ctx.Err())
+		case <-timer.C:
+		}
+	}
 }
 
 // GetOrder returns the detail of a single order for accountSeq. orderId is an

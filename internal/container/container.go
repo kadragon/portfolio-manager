@@ -38,7 +38,8 @@ type Container struct {
 	StockClassification *services.StockClassificationService      // backfills asset_class via KIS; Enabled()==false if KIS absent
 	KisCano             string
 	KisAcntPrdtCd       string
-	TossClient          *toss.Client // nil if Toss not configured
+	TossClient          *toss.Client         // nil if Toss not configured
+	EximClient          *services.EximClient // nil if EXIM not configured
 	OrderExecutions     *repositories.OrderExecutionRepository
 
 	kisAuthByKeyID map[int64]*kisAuth // keyed by kis_api_key_id; used by BuildKISOrderClient
@@ -119,6 +120,7 @@ func newWithQueries(sqlDB *sql.DB, q *sqlc.Queries, setupKIS bool) *Container {
 
 	var priceClient services.PriceClient
 	var exchangeRate *services.ExchangeRateService
+	var eximClient *services.EximClient
 	var tossClient *toss.Client
 	var accountSync *services.KisAccountSyncService
 	accountSyncByKeyID := map[int64]*services.KisAccountSyncService{}
@@ -131,7 +133,8 @@ func newWithQueries(sqlDB *sql.DB, q *sqlc.Queries, setupKIS bool) *Container {
 	if setupKIS {
 		kisAuth := buildKISAuth()
 		priceClient = buildKISClient(kisAuth)
-		exchangeRate = buildExchangeRate()
+		eximClient = buildEximClient()
+		exchangeRate = buildExchangeRate(eximClient)
 		assetClassifier = buildAssetClassifier(kisAuth)
 
 		kisCano, kisAcntPrdtCd = loadKISAccount()
@@ -195,6 +198,7 @@ func newWithQueries(sqlDB *sql.DB, q *sqlc.Queries, setupKIS bool) *Container {
 		KisCano:             kisCano,
 		KisAcntPrdtCd:       kisAcntPrdtCd,
 		TossClient:          tossClient,
+		EximClient:          eximClient,
 		OrderExecutions:     orderExecutions,
 		kisAuthByKeyID:      kisAuthByKeyID,
 	}
@@ -623,7 +627,7 @@ func buildKISAuthExtra(id int, base *kisAuth) *kisAuth {
 // Priority: fixed rate > EXIM client > nil.
 // When nil, USD holdings will show ₩0 for KRW values on the dashboard.
 // Set USD_KRW_RATE=<rate> (e.g. 1380) or EXIM_AUTH_KEY to enable conversion.
-func buildExchangeRate() *services.ExchangeRateService {
+func buildExchangeRate(eximClient *services.EximClient) *services.ExchangeRateService {
 	if raw := strings.TrimSpace(os.Getenv("USD_KRW_RATE")); raw != "" {
 		rate, err := numeric.FromString(raw)
 		if err != nil {
@@ -634,18 +638,25 @@ func buildExchangeRate() *services.ExchangeRateService {
 		return services.NewFixedExchangeRateService(rate)
 	}
 
-	if authKey := strings.TrimSpace(os.Getenv("EXIM_AUTH_KEY")); authKey != "" {
-		eximClient := &services.EximClient{
-			HTTPClient: &http.Client{Timeout: 10 * time.Second},
-			BaseURL:    "https://oapi.koreaexim.go.kr",
-			AuthKey:    authKey,
-		}
+	if eximClient != nil {
 		log.Printf("exchange rate: EXIM live feed enabled")
 		return services.NewEximExchangeRateService(eximClient)
 	}
 
 	log.Printf("exchange rate: not configured (USD_KRW_RATE or EXIM_AUTH_KEY missing) — USD holdings will show ₩0 KRW value")
 	return nil
+}
+
+func buildEximClient() *services.EximClient {
+	authKey := strings.TrimSpace(os.Getenv("EXIM_AUTH_KEY"))
+	if authKey == "" {
+		return nil
+	}
+	return &services.EximClient{
+		HTTPClient: &http.Client{Timeout: 10 * time.Second},
+		BaseURL:    "https://oapi.koreaexim.go.kr",
+		AuthKey:    authKey,
+	}
 }
 
 func buildTossClient() *toss.Client {

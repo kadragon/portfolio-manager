@@ -21,6 +21,41 @@ go run ./cmd/pm dashboard               # 포트폴리오 요약
 `.claude/skills/portfolio-data/SKILL.md` 참고. 가격 동기화·계좌 동기화는 더 이상
 백그라운드로 자동 실행되지 않음 — `pm price-sync`/`pm sync`를 필요할 때 직접 호출.
 
+### Estimate overseas capital gains
+
+```bash
+go run ./cmd/pm toss tax-harvest -account TOSS -headroom-krw 2119802
+```
+
+Use a Toss-linked account and its remaining gain headroom in whole KRW. Set
+`EXIM_AUTH_KEY` for historical USD/KRW rates. The command reads current US
+holdings and USD/KRW from Toss and follows every page of CLOSED orders for
+each holding. It uses a read-only database connection and places no orders.
+
+Each row is an independent alternative for the full headroom. The FIFO and
+moving weighted-average scenarios both report estimated share quantity, gross
+and net USD/KRW proceeds, KRW basis, gain, and unused headroom. Each scenario
+selects the feasible quantity with the greatest positive gain within the cap,
+using whole shares by default. Use `-quantity-decimals 0..6` to model a finer
+quantity increment. A quantity of zero means no positive gain fits. A
+fractional estimate uses the requested calculation precision and does not
+validate fractional order eligibility or the currently sellable quantity.
+
+Each buy uses the order's filled USD amount plus commission, converted at
+the [EXIM deal base rate](https://www.data.go.kr/data/3068846/openapi.do) on its
+reported fill date in Korea. When that date has no publication, the most recent
+published rate within the prior six days is used. Toss reports one aggregated
+execution per order, so partial fills within an order share its reported fill
+timestamp. A hypothetical sale uses the holding's last price, current Toss
+USD/KRW and a 0.1% sell commission. These inputs approximate the
+[settlement-date exchange rate used for tax calculations](https://www.law.go.kr/lsLinkProc.do?chrClsCd=010202&joLnkStr=%EC%A0%9C178%EC%A1%B0%EC%9D%985&joNo=017805000&lsNm=%EC%86%8C%EB%93%9D%EC%84%B8%EB%B2%95+%EC%8B%9C%ED%96%89%EB%A0%B9&mode=2).
+
+Rows with unavailable inputs or quantities that fail reconciliation include a
+status and reason. Transfers, splits, open fills, and
+[orders outside the API's coverage](https://developers.tossinvest.com/docs/order-history)
+can make the order history incomplete. Matching quantities alone cannot detect
+offsetting events or confirm the broker's tax basis.
+
 ## 코드 생성
 
 ```bash
