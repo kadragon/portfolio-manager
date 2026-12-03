@@ -54,7 +54,16 @@ Actual settlement gains can exceed the supplied headroom when execution
 prices, exchange rates, or costs differ from the estimate.
 
 Rows with unavailable inputs or quantities that fail reconciliation include a
-status and reason. The command also flags buys and sells that share a fill
+status and reason. When holdings exceed a positive, non-oversold history
+quantity by at most 0.01 share, the row can still be estimated. Its
+`unknown_basis_quantity` and `warning` fields report the excluded shares.
+Both FIFO and moving-average sizing use only shares with a reconstructed
+basis. The unknown shares may have a different place in the broker's FIFO
+order. Set `-history-tolerance SHARES` to a nonnegative decimal in ordinary
+notation to override the default, or set it to `0` to require an exact match.
+The report echoes the applied value as `history_tolerance`. Larger excesses,
+history quantities above holdings, oversold histories, and histories with no
+remaining shares stay `history_mismatch`. The command also flags buys and sells that share a fill
 timestamp, since their execution order affects the reconstructed basis.
 Transfers, splits, open fills, and
 [orders outside the API's coverage](https://developers.tossinvest.com/docs/order-history)

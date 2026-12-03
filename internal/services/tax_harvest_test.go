@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/kadragon/portfolio-manager/internal/toss"
+	"github.com/shopspring/decimal"
 )
 
 func TestEstimateTaxHarvest(t *testing.T) {
@@ -112,7 +114,7 @@ func TestEstimateTaxHarvest(t *testing.T) {
 	t.Cleanup(exim.Close)
 	client := toss.NewClient(broker.Client(), broker.URL, "client", "fixture")
 	eximClient := &EximClient{HTTPClient: exim.Client(), BaseURL: exim.URL, AuthKey: "fixture"}
-	report, err := EstimateTaxHarvest(ctx, client, eximClient, "TOSS", "123", 180000, 0)
+	report, err := EstimateTaxHarvest(ctx, client, eximClient, "TOSS", "123", 180000, 0, decimal.New(1, -2))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,7 +123,7 @@ func TestEstimateTaxHarvest(t *testing.T) {
 	}
 	aaa := report.Symbols[0]
 	if aaa.Symbol != "AAA" || aaa.Status != "estimated" || aaa.HistoryQuantity == nil || aaa.HistoryQuantity.String() != "5" ||
-		aaa.FIFO == nil || aaa.MovingAverage == nil {
+		aaa.FIFO == nil || aaa.MovingAverage == nil || aaa.Warning != "" || aaa.UnknownBasisQuantity != nil {
 		t.Fatalf("AAA lacked estimates: %+v", report)
 	}
 	if aaa.FIFO.Quantity.String() != "4" || aaa.FIFO.GainKRW.String() != "177300" ||
@@ -135,5 +137,114 @@ func TestEstimateTaxHarvest(t *testing.T) {
 		if pos.Status != status || pos.Reason == "" || pos.FIFO != nil || pos.MovingAverage != nil {
 			t.Fatalf("unexpected %s result: %+v", status, pos)
 		}
+	}
+}
+
+func TestEstimateTaxHarvestMismatch(t *testing.T) {
+	fixtures := map[string]struct {
+		held, history, excluded string
+	}{
+		"QQQ":      {"33.693167", "33.692333", "0.000834"},
+		"SPY":      {"6.546644", "6.540773", "0.005871"},
+		"BOUNDARY": {"1.01", "1", "0.01"},
+		"SCHD":     {"1.010001", "1", ""},
+		"VYM":      {"1", "1.000001", ""},
+		"NOLOTS":   {"0.001", "0", ""},
+		"OVERSOLD": {"1.001", "1", ""},
+	}
+	broker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/oauth2/token" {
+			fmt.Fprint(w, `{"access_token":"fixture","token_type":"Bearer","expires_in":3600}`)
+			return
+		}
+		if r.Method != http.MethodGet {
+			t.Errorf("non-read broker request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		switch r.URL.Path {
+		case "/api/v1/holdings":
+			fmt.Fprint(w, `{"result":{"items":[`)
+			separator := ""
+			for symbol, fixture := range fixtures {
+				fmt.Fprintf(w, `%s{"symbol":%q,"marketCountry":"US","currency":"USD","quantity":%q,"lastPrice":"100"}`,
+					separator, symbol, fixture.held)
+				separator = ","
+			}
+			fmt.Fprint(w, `]}}`)
+		case "/api/v1/exchange-rate":
+			fmt.Fprint(w, `{"result":{"baseCurrency":"USD","quoteCurrency":"KRW","rate":"1000"}}`)
+		case "/api/v1/orders":
+			symbol := r.URL.Query().Get("symbol")
+			switch symbol {
+			case "NOLOTS":
+				fmt.Fprint(w, `{"result":{"orders":[]}}`)
+			case "OVERSOLD":
+				fmt.Fprint(w, `{"result":{"orders":[
+					{"orderId":"sell","symbol":"OVERSOLD","side":"SELL","currency":"USD",
+					 "execution":{"filledQuantity":"1","filledAt":"2026-01-02T09:00:00+09:00"}},
+					{"orderId":"buy","symbol":"OVERSOLD","side":"BUY","currency":"USD",
+					 "execution":{"filledQuantity":"2","filledAmount":"10","commission":"0","filledAt":"2026-01-05T09:00:00+09:00"}}
+				]}}`)
+			default:
+				fmt.Fprintf(w, `{"result":{"orders":[{"orderId":"buy","symbol":%q,"side":"BUY","currency":"USD",
+					"execution":{"filledQuantity":%q,"filledAmount":"10","commission":"0","filledAt":"2026-01-05T09:00:00+09:00"}}]}}`,
+					symbol, fixtures[symbol].history)
+			}
+		default:
+			t.Errorf("unexpected broker endpoint: %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(broker.Close)
+	exim := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `[{"result":1,"cur_unit":"USD","deal_bas_r":"1000"}]`)
+	}))
+	t.Cleanup(exim.Close)
+	client := toss.NewClient(broker.Client(), broker.URL, "client", "fixture")
+	eximClient := &EximClient{HTTPClient: exim.Client(), BaseURL: exim.URL, AuthKey: "fixture"}
+	for _, tc := range []struct {
+		name      string
+		tolerance decimal.Decimal
+		estimated string
+	}{
+		{"default", decimal.New(1, -2), "BOUNDARY,QQQ,SPY"},
+		{"strict", decimal.Zero, ""},
+		{"custom", decimal.New(1, -3), "QQQ"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			report, err := EstimateTaxHarvest(context.Background(), client, eximClient, "TOSS", "123", 5000000, 6, tc.tolerance)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(report.Symbols) != len(fixtures) {
+				t.Fatalf("got %d symbols, want %d", len(report.Symbols), len(fixtures))
+			}
+			var estimated []string
+			for _, pos := range report.Symbols {
+				fixture := fixtures[pos.Symbol]
+				if pos.HistoryQuantity == nil || pos.HistoryQuantity.String() != fixture.history {
+					t.Errorf("%s: unexpected history quantity: %v", pos.Symbol, pos.HistoryQuantity)
+				}
+				if pos.Status == "estimated" {
+					estimated = append(estimated, pos.Symbol)
+					if pos.Warning == "" || pos.UnknownBasisQuantity == nil ||
+						pos.UnknownBasisQuantity.String() != fixture.excluded {
+						t.Errorf("%s: want a warning and %s unknown shares, got %+v", pos.Symbol, fixture.excluded, pos)
+					}
+					if pos.FIFO == nil || pos.MovingAverage == nil ||
+						pos.FIFO.Quantity.String() != fixture.history || pos.MovingAverage.Quantity.String() != fixture.history ||
+						pos.FIFO.CostBasisKRW.String() != "10000" || pos.MovingAverage.CostBasisKRW.String() != "10000" {
+						t.Errorf("%s: want both estimates limited to %s known shares, got %+v", pos.Symbol, fixture.history, pos)
+					}
+				} else if pos.Status != "history_mismatch" || pos.Reason == "" || pos.FIFO != nil ||
+					pos.MovingAverage != nil || pos.Warning != "" || pos.UnknownBasisQuantity != nil {
+					t.Errorf("%s: want history_mismatch without estimates, got %+v", pos.Symbol, pos)
+				}
+			}
+			if got := strings.Join(estimated, ","); got != tc.estimated {
+				t.Errorf("estimated %q, want %q", got, tc.estimated)
+			}
+		})
 	}
 }
