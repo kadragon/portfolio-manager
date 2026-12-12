@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -295,6 +296,32 @@ func TestPriceSyncServiceSkipsFirstDepositDateForHeldStocks(t *testing.T) {
 
 // Timing-matched benchmarks price EVERY deposit at its own date, so price-sync
 // must checkpoint all of them — not just the first.
+func TestPriceSyncServiceHeldBenchmark(t *testing.T) {
+	priceRepo, stocks, groups, deposits := newSyncRepos(t)
+	ctx := context.Background()
+	group, err := groups.Create(ctx, "test", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stocks.Create(ctx, "226490", group.ID); err != nil {
+		t.Fatal(err)
+	}
+	first := datex.New(2024, time.March, 12)
+	second := datex.New(2025, time.July, 8)
+	mustCreateDeposit(t, ctx, deposits, first)
+	mustCreateDeposit(t, ctx, deposits, second)
+	client := &trackingClient{}
+	services.NewPriceSyncService(client, priceRepo, stocks, deposits).SyncOnce(ctx)
+	if !slices.Equal(client.priceCalls, []string{"226490", "SPY", "QQQ", "360750", "368590"}) {
+		t.Fatalf("unexpected quote sequence: %v", client.priceCalls)
+	}
+	for _, d := range []datex.Date{first, second} {
+		if got := client.histKeyCountFor("226490", d); got != 1 {
+			t.Errorf("226490 on %s: got %d historical calls, want 1", d.ISO(), got)
+		}
+	}
+}
+
 func TestPriceSyncServiceFetchesEveryDepositDateForBenchmarks(t *testing.T) {
 	priceRepo, stockRepo, _, depositRepo := newSyncRepos(t)
 	ctx := context.Background()
