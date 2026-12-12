@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"log"
+	"slices"
 	"sort"
 	"time"
 
@@ -76,13 +77,11 @@ func (s *PriceSyncService) SyncOnce(ctx context.Context) SyncResult {
 		log.Printf("price sync: list stocks: %v", err)
 		return result
 	}
-	targets := syncTargets(allStocks)
 
 	today := datex.FromTime(ktime.NowKST())
 	baseDates := s.syncHistoricalDates(today)
 	depositDates := s.benchmarkDepositDates(ctx, today)
-	benchmarkTickers := benchmarkTickerSet()
-	timingTickers := timingMatchedTickerSet()
+	targets := syncTargets(allStocks, depositDates)
 
 	for idx, target := range targets {
 		if ctx.Err() != nil {
@@ -137,28 +136,17 @@ func (s *PriceSyncService) SyncOnce(ctx context.Context) SyncResult {
 		}
 
 		// Fetch any missing historical closes (fetch-once: immutable past data).
-		// Deposit dates are benchmark-only; held stocks sync base dates only.
-		var targetDepositDates []datex.Date
-		switch {
-		case timingTickers[target.ticker]:
-			// Timing-matched mode replays every deposit at its own date.
-			targetDepositDates = depositDates
-		case benchmarkTickers[target.ticker] && len(depositDates) > 0:
-			// Dashboard-only proxies are compared from the first deposit alone, so
-			// fetching the rest for them would be pure cost.
-			targetDepositDates = depositDates[:1]
-		}
 		for _, targetDate := range baseDates {
 			if _, canceled, _ := s.syncHistoricalClose(ctx, target.ticker, targetDate, preferredExchange, quote, exc); canceled {
 				return result
 			}
 		}
-		if len(targetDepositDates) > 1 {
-			if canceled := s.prefetchBenchmarkDepositRanges(ctx, target.ticker, targetDepositDates, preferredExchange, quote, exc); canceled {
+		if len(target.depositDates) > 1 {
+			if canceled := s.prefetchBenchmarkDepositRanges(ctx, target.ticker, target.depositDates, preferredExchange, quote, exc); canceled {
 				return result
 			}
 		}
-		for _, depositDate := range targetDepositDates {
+		for _, depositDate := range target.depositDates {
 			priced, canceled := s.ensureBenchmarkDepositClose(ctx, target.ticker, depositDate, preferredExchange, quote, exc)
 			if canceled {
 				return result
@@ -510,36 +498,24 @@ func (s *PriceSyncService) syncHistoricalClose(
 	return true, false, false
 }
 
-// benchmarkTickerSet is the set of dashboard-benchmark tickers, used to decide
-// which sync targets also need the benchmark-only historical dates.
-func benchmarkTickerSet() map[string]bool {
-	specs := allBenchmarks()
-	set := make(map[string]bool, len(specs))
-	for _, b := range specs {
-		set[b.ticker] = true
-	}
-	return set
-}
-
-// timingMatchedTickerSet is the subset of benchmark tickers the timing-matched
-// mode replays deposits into. Only these need a checkpoint at every deposit date;
-// the dashboard-only proxies are measured from the first deposit alone.
-func timingMatchedTickerSet() map[string]bool {
-	set := make(map[string]bool, len(timingMatchedBenchmarks))
-	for _, b := range timingMatchedBenchmarks {
-		set[b.ticker] = true
-	}
-	return set
-}
-
 type priceSyncTarget struct {
 	ticker            string
 	preferredExchange string
 	stock             *models.Stock
+	depositDates      []datex.Date
 }
 
-func syncTargets(stocks []models.Stock) []priceSyncTarget {
-	benchmarks := allBenchmarks()
+func syncTargets(stocks []models.Stock, deposits []datex.Date) []priceSyncTarget {
+	// Timing-matched dates take precedence for shared tickers, even when held.
+	dates := make(map[string][]datex.Date)
+	for _, b := range dashboardBenchmarks {
+		dates[b.ticker] = deposits[:min(1, len(deposits))]
+	}
+	for _, b := range timingMatchedBenchmarks {
+		dates[b.ticker] = deposits
+	}
+
+	benchmarks := slices.Concat(dashboardBenchmarks, timingMatchedBenchmarks)
 	targets := make([]priceSyncTarget, 0, len(stocks)+len(benchmarks))
 	seen := make(map[string]bool, len(stocks)+len(benchmarks))
 	for i := range stocks {
@@ -551,6 +527,7 @@ func syncTargets(stocks []models.Stock) []priceSyncTarget {
 			ticker:            stocks[i].Ticker,
 			preferredExchange: preferredExchange,
 			stock:             &stocks[i],
+			depositDates:      dates[stocks[i].Ticker],
 		})
 		seen[stocks[i].Ticker] = true
 	}
@@ -560,8 +537,10 @@ func syncTargets(stocks []models.Stock) []priceSyncTarget {
 		}
 		targets = append(targets, priceSyncTarget{
 			ticker:            b.ticker,
+			depositDates:      dates[b.ticker],
 			preferredExchange: b.preferredExchange,
 		})
+		seen[b.ticker] = true
 	}
 	return targets
 }
