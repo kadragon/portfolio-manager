@@ -176,22 +176,11 @@ func estimateHarvestHistory(ctx context.Context, broker *toss.Client, seq string
 		pos.HistoryStatus, pos.HistoryReason = "history_unavailable", err.Error()
 		return
 	}
-	fills, err := harvestOrderFills(orders, pos.Symbol)
-	if err != nil {
-		pos.HistoryStatus, pos.HistoryReason = "invalid_history", err.Error()
+	fills, excess := pos.reconcileOrders(orders, historyTolerance)
+	if len(fills) == 0 {
 		return
 	}
-	pos.AppliedSplits = adjustHarvestSplits(pos.Symbol, fills)
-	qty, oversold, start := reconcileHarvestFills(fills)
-	pos.HistoryQuantity = &qty
-	excess := pos.HeldQuantity.Sub(qty)
-	if oversold || !qty.IsPositive() || excess.IsNegative() || excess.GreaterThan(historyTolerance) {
-		pos.HistoryStatus = "history_mismatch"
-		pos.HistoryReason = "closed orders do not reconcile with holdings; history may omit fills, transfers or corporate actions"
-		return
-	}
-
-	fifo, average, err := harvestBasis(ctx, history, fills[start:])
+	fifo, average, err := harvestBasis(ctx, history, fills)
 	if err != nil {
 		pos.HistoryStatus, pos.HistoryReason = "basis_unavailable", err.Error()
 		return
@@ -203,6 +192,26 @@ func estimateHarvestHistory(ctx context.Context, broker *toss.Client, seq string
 	pos.HistoryStatus = "estimated"
 	pos.FIFO = sizeHarvest(fifo, *pos.LastPriceUSD, rate, headroom, quantityDecimals)
 	pos.MovingAverage = sizeHarvest([]harvestLot{average}, *pos.LastPriceUSD, rate, headroom, quantityDecimals)
+}
+
+// reconcileOrders returns only the open position's fills, so historical FX
+// is never requested for closed positions or inconsistent histories.
+func (pos *HarvestPosition) reconcileOrders(orders []toss.Order, historyTolerance decimal.Decimal) ([]harvestFill, decimal.Decimal) {
+	fills, err := harvestOrderFills(orders, pos.Symbol)
+	if err != nil {
+		pos.HistoryStatus, pos.HistoryReason = "invalid_history", err.Error()
+		return nil, decimal.Zero
+	}
+	pos.AppliedSplits = adjustHarvestSplits(pos.Symbol, fills)
+	qty, oversold, start := reconcileHarvestFills(fills)
+	pos.HistoryQuantity = &qty
+	excess := pos.HeldQuantity.Sub(qty)
+	if oversold || !qty.IsPositive() || excess.IsNegative() || excess.GreaterThan(historyTolerance) {
+		pos.HistoryStatus = "history_mismatch"
+		pos.HistoryReason = "closed orders do not reconcile with holdings; history may omit fills, transfers or corporate actions"
+		return nil, decimal.Zero
+	}
+	return fills[start:], excess
 }
 
 func harvestOrderFills(orders []toss.Order, symbol string) ([]harvestFill, error) {

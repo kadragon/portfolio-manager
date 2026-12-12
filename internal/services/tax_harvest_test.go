@@ -62,6 +62,10 @@ func TestEstimateTaxHarvest(t *testing.T) {
 					],"hasNext":true,"nextCursor":"older"}}`)
 				} else if q.Get("cursor") == "older" {
 					fmt.Fprint(w, `{"result":{"orders":[
+						{"orderId":"closed-buy","symbol":"AAA","side":"BUY","currency":"USD",
+						 "execution":{"filledQuantity":"2","filledAmount":"10","commission":"0","filledAt":"2025-12-29T12:00:00Z"}},
+						{"orderId":"closed-sell","symbol":"AAA","side":"SELL","currency":"USD",
+						 "execution":{"filledQuantity":"2","filledAt":"2025-12-30T12:00:00Z"}},
 						{"orderId":"no-fill","symbol":"AAA","side":"BUY","execution":{"filledQuantity":"0"}},
 						{"orderId":"buy1","symbol":"AAA","side":"BUY","currency":"USD",
 						 "execution":{"filledQuantity":"4","filledAmount":"80","commission":"4","filledAt":"2026-01-02T16:00:00Z"}}
