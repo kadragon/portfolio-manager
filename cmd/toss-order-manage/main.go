@@ -524,13 +524,6 @@ func isOrderType(s string) bool {
 	}
 }
 
-// resolveTossAccount finds an account by exact name, falling back to a
-// unique case-insensitive substring match — mirroring
-// cmd/pm/helpers.go's resolveAccountByName (unexported there, not
-// importable), matching this codebase's existing convention of small local
-// re-derivations across cmd/* binaries (see normalizeKisAccountNo's doc
-// comment in cmd/pm/sync.go). Requires the resolved account to be linked to
-// a Toss accountSeq.
 func resolveTossAccount(ctx context.Context, c *container.Container, name string) (models.Account, error) {
 	name = strings.TrimSpace(name)
 	accounts, err := c.Accounts.ListAll(ctx)
@@ -538,31 +531,14 @@ func resolveTossAccount(ctx context.Context, c *container.Container, name string
 		return models.Account{}, fmt.Errorf("list accounts: %w", err)
 	}
 
-	lower := strings.ToLower(name)
-	for _, a := range accounts {
-		if strings.EqualFold(a.Name, name) {
-			return validateTossLinked(a)
-		}
+	account, ambiguous := models.MatchAccountName(accounts, name, strings.EqualFold)
+	if len(ambiguous) > 0 {
+		return models.Account{}, fmt.Errorf("ambiguous account name %q matches multiple accounts: %s", name, strings.Join(ambiguous, ", "))
 	}
-
-	var matches []models.Account
-	for _, a := range accounts {
-		if strings.Contains(strings.ToLower(a.Name), lower) {
-			matches = append(matches, a)
-		}
-	}
-	switch len(matches) {
-	case 0:
+	if account == nil {
 		return models.Account{}, fmt.Errorf("no account matches %q", name)
-	case 1:
-		return validateTossLinked(matches[0])
-	default:
-		names := make([]string, len(matches))
-		for i, a := range matches {
-			names[i] = a.Name
-		}
-		return models.Account{}, fmt.Errorf("ambiguous account name %q matches multiple accounts: %s", name, strings.Join(names, ", "))
 	}
+	return validateTossLinked(*account)
 }
 
 func validateTossLinked(a models.Account) (models.Account, error) {

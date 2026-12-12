@@ -341,3 +341,21 @@ func TestAccountNoArgs(t *testing.T) {
 		t.Fatal("expected usage error for no args")
 	}
 }
+
+func TestResolveAccountByNameCase(t *testing.T) {
+	c := newAccountContainer(t)
+	ctx := context.Background()
+	for _, name := range []string{"ISA", "ISA-2"} {
+		if _, err := c.Accounts.Create(ctx, name, numeric.Zero); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := resolveAccountByName(ctx, c, " isa "); err == nil || err.Error() != `account name "isa" is ambiguous: matches ISA, ISA-2` {
+		t.Fatalf("unexpected ambiguity: %v", err)
+	}
+	for query, want := range map[string]string{" ISA ": "ISA", "sa-2": "ISA-2"} {
+		if got, err := resolveAccountByName(ctx, c, query); err != nil || got.Name != want {
+			t.Errorf("%q: got %q, %v", query, got.Name, err)
+		}
+	}
+}

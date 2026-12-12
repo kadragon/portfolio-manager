@@ -1,6 +1,7 @@
 package models
 
 import (
+	"strings"
 	"time"
 
 	"github.com/kadragon/portfolio-manager/internal/numeric"
@@ -39,4 +40,26 @@ type Account struct {
 	// (연금저축), or "isa". nil = unclassified (treated strictly: buys blocked).
 	AccountType    *string
 	TossAccountSeq *int64
+}
+
+// MatchAccountName prefers the first full match, then a unique case-insensitive
+// substring. An ambiguous query returns candidate names in input order.
+func MatchAccountName(accounts []Account, name string, equal func(string, string) bool) (match *Account, ambiguous []string) {
+	for i := range accounts {
+		if equal(accounts[i].Name, name) {
+			return &accounts[i], nil
+		}
+	}
+	lower := strings.ToLower(name)
+	for i := range accounts {
+		a := &accounts[i]
+		if strings.Contains(strings.ToLower(a.Name), lower) {
+			match = a
+			ambiguous = append(ambiguous, a.Name)
+		}
+	}
+	if len(ambiguous) > 1 {
+		return nil, ambiguous
+	}
+	return match, nil
 }

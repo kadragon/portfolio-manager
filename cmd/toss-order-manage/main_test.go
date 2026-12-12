@@ -1,10 +1,14 @@
 package main
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/kadragon/portfolio-manager/internal/container"
+	"github.com/kadragon/portfolio-manager/internal/db"
+	"github.com/kadragon/portfolio-manager/internal/numeric"
 	"github.com/kadragon/portfolio-manager/internal/toss"
 )
 
@@ -238,5 +242,28 @@ func TestCheckSellableQuantity(t *testing.T) {
 	}
 	if err := checkSellableQuantity("210.9060", "210.90595"); err == nil || !strings.Contains(err.Error(), "exceeds sellable") {
 		t.Errorf("over-sell error = %v, want exceeds sellable", err)
+	}
+}
+
+func TestResolveTossAccountNameCase(t *testing.T) {
+	conn, queries, err := db.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	c := container.NewWithQueries(conn, queries)
+	ctx := context.Background()
+	for _, name := range []string{"ISA", "ISA-2"} {
+		if _, err := c.Accounts.Create(ctx, name, numeric.Zero); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for query, want := range map[string]string{
+		" isa ": `account "ISA" is not linked to a Toss accountSeq`,
+		"sa":    `ambiguous account name "sa" matches multiple accounts: ISA, ISA-2`,
+	} {
+		if _, err := resolveTossAccount(ctx, c, query); err == nil || err.Error() != want {
+			t.Errorf("%q: got %v, want %s", query, err, want)
+		}
 	}
 }

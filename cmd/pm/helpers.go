@@ -10,11 +10,6 @@ import (
 	"github.com/kadragon/portfolio-manager/internal/uuidx"
 )
 
-// resolveAccountByName finds an account by exact name, falling back to a
-// unique case-insensitive substring match. Mirrors
-// OrderExecutionService.findAccount (internal/services/order_execution_service.go)
-// so "-account ISA" ergonomics are consistent across cmd/rebalance-order and
-// cmd/pm.
 func resolveAccountByName(ctx context.Context, c *container.Container, name string) (models.Account, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
@@ -24,31 +19,14 @@ func resolveAccountByName(ctx context.Context, c *container.Container, name stri
 	if err != nil {
 		return models.Account{}, fmt.Errorf("list accounts: %w", err)
 	}
-	for _, a := range accounts {
-		if a.Name == name {
-			return a, nil
-		}
+	account, ambiguous := models.MatchAccountName(accounts, name, func(a, b string) bool { return a == b })
+	if len(ambiguous) > 0 {
+		return models.Account{}, fmt.Errorf("account name %q is ambiguous: matches %s", name, strings.Join(ambiguous, ", "))
 	}
-
-	lower := strings.ToLower(name)
-	var matches []models.Account
-	for _, a := range accounts {
-		if strings.Contains(strings.ToLower(a.Name), lower) {
-			matches = append(matches, a)
-		}
-	}
-	switch len(matches) {
-	case 0:
+	if account == nil {
 		return models.Account{}, fmt.Errorf("no account matches %q", name)
-	case 1:
-		return matches[0], nil
-	default:
-		names := make([]string, len(matches))
-		for i, a := range matches {
-			names[i] = a.Name
-		}
-		return models.Account{}, fmt.Errorf("account name %q is ambiguous: matches %s", name, strings.Join(names, ", "))
 	}
+	return *account, nil
 }
 
 // resolveGroupRef resolves ref as a group UUID first, falling back to an
