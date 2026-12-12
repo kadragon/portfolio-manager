@@ -396,3 +396,14 @@ func TestOrderExecutionService_PlaceOrder_TossPassesLimitPrice(t *testing.T) {
 		t.Errorf("record.OrderType = %q, want limit", record.OrderType)
 	}
 }
+
+func TestOrderAccountNameCase(t *testing.T) {
+	svc := NewOrderExecutionService(&fakeAccountLister{accounts: []models.Account{{Name: "ISA-2"}, {Name: "ISA"}}}, &fakeExecutionRecorder{}, nil, nil)
+	ctx := context.Background()
+	if got, err := svc.findAccount(ctx, " isa "); err != nil || got.Name != "ISA" {
+		t.Fatalf("got %q, %v", got.Name, err)
+	}
+	if _, err := svc.findAccount(ctx, "sa"); err == nil || err.Error() != `account name "sa" is ambiguous, matches: ISA-2, ISA` {
+		t.Fatalf("unexpected ambiguity: %v", err)
+	}
+}

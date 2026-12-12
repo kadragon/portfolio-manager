@@ -188,31 +188,14 @@ func (s *OrderExecutionService) findAccount(ctx context.Context, name string) (m
 	if name == "" {
 		return models.Account{}, fmt.Errorf("account name must not be empty")
 	}
-	for _, a := range accounts {
-		if strings.EqualFold(a.Name, name) {
-			return a, nil
-		}
+	account, ambiguous := models.MatchAccountName(accounts, name, strings.EqualFold)
+	if len(ambiguous) > 0 {
+		return models.Account{}, fmt.Errorf("account name %q is ambiguous, matches: %s", name, strings.Join(ambiguous, ", "))
 	}
-
-	lower := strings.ToLower(name)
-	var matches []models.Account
-	for _, a := range accounts {
-		if strings.Contains(strings.ToLower(a.Name), lower) {
-			matches = append(matches, a)
-		}
-	}
-	switch len(matches) {
-	case 1:
-		return matches[0], nil
-	case 0:
+	if account == nil {
 		return models.Account{}, fmt.Errorf("no account found matching %q", name)
-	default:
-		names := make([]string, len(matches))
-		for i, m := range matches {
-			names[i] = m.Name
-		}
-		return models.Account{}, fmt.Errorf("account name %q is ambiguous, matches: %s", name, strings.Join(names, ", "))
 	}
+	return *account, nil
 }
 
 // classifyOrderResult reports the outcome of an order attempt as a persistable
