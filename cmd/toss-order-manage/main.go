@@ -530,7 +530,7 @@ func resolveTossAccountSeq(ctx context.Context, c *container.Container, name str
 		return "", fmt.Errorf("list accounts: %w", err)
 	}
 
-	account, ambiguous := models.MatchAccountName(accounts, name, strings.EqualFold)
+	account, ambiguous := models.MatchOrderAccountName(accounts, name)
 	if len(ambiguous) > 0 {
 		return "", fmt.Errorf("ambiguous account name %q matches multiple accounts: %s", name, strings.Join(ambiguous, ", "))
 	}

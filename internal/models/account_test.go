@@ -100,4 +100,8 @@ func TestMatchAccountNameRejectsMultipleEqualMatches(t *testing.T) {
 	if match, ambiguous := MatchAccountName(accounts, "isa", exact); match == nil || match.Name != "isa" || ambiguous != nil {
 		t.Fatalf("exact equality: got match=%v ambiguous=%v, want isa", match, ambiguous)
 	}
+	padded := []Account{{Name: "ISA "}, {Name: "ISA"}}
+	if match, ambiguous := MatchAccountName(padded, "ISA", exact); match != &padded[1] || ambiguous != nil {
+		t.Fatalf("exact equality with padded sibling: got match=%v ambiguous=%v, want ISA", match, ambiguous)
+	}
 }

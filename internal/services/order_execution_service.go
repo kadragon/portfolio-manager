@@ -191,7 +191,7 @@ func (s *OrderExecutionService) findAccount(ctx context.Context, name string) (m
 	if name == "" {
 		return models.Account{}, fmt.Errorf("account name must not be empty")
 	}
-	account, ambiguous := models.MatchAccountName(accounts, name, strings.EqualFold)
+	account, ambiguous := models.MatchOrderAccountName(accounts, name)
 	if len(ambiguous) > 0 {
 		return models.Account{}, fmt.Errorf("account name %q is ambiguous, matches: %s", name, strings.Join(ambiguous, ", "))
 	}

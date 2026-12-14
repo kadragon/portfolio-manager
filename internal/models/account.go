@@ -126,22 +126,38 @@ func ParseKISAccountNo(s string) (cano, acntPrdtCd string, err error) {
 	return d[:8], d[8:], nil
 }
 
-// MatchAccountName trims surrounding whitespace before comparing names. It
-// prefers a unique full match, then a unique case-insensitive substring.
-// When several full matches exist, a unique case-exact match wins. Ambiguity
-// returns the original candidate names in input order.
+// MatchAccountName prefers a unique full match, then a unique case-insensitive
+// substring. A unique case-exact match breaks ties among full matches.
+// Ambiguity returns the original candidate names in input order.
 func MatchAccountName(accounts []Account, name string, equal func(string, string) bool) (match *Account, ambiguous []string) {
-	name = strings.TrimSpace(name)
+	return matchAccountName(accounts, name, equal, func(value string) string { return value })
+}
+
+// MatchOrderAccountName compares names after trimming surrounding whitespace.
+// Multiple full matches involving a padded name are ambiguous because trimming
+// must never change which account a previously valid order selects.
+func MatchOrderAccountName(accounts []Account, name string) (match *Account, ambiguous []string) {
+	return matchAccountName(accounts, strings.TrimSpace(name), strings.EqualFold, strings.TrimSpace)
+}
+
+func matchAccountName(accounts []Account, name string, equal func(string, string) bool, normalize func(string) string) (match *Account, ambiguous []string) {
+	normalizedMatch := false
 	for i := range accounts {
-		if equal(strings.TrimSpace(accounts[i].Name), name) {
+		rawName := accounts[i].Name
+		candidate := normalize(rawName)
+		if equal(candidate, name) {
 			match = &accounts[i]
-			ambiguous = append(ambiguous, accounts[i].Name)
+			ambiguous = append(ambiguous, rawName)
+			normalizedMatch = normalizedMatch || candidate != rawName
 		}
 	}
 	if len(ambiguous) > 1 {
+		if normalizedMatch {
+			return nil, ambiguous
+		}
 		var exact *Account
 		for i := range accounts {
-			if strings.TrimSpace(accounts[i].Name) == name {
+			if accounts[i].Name == name {
 				if exact != nil {
 					return nil, ambiguous
 				}
@@ -160,7 +176,7 @@ func MatchAccountName(accounts []Account, name string, equal func(string, string
 	lower := strings.ToLower(name)
 	for i := range accounts {
 		a := &accounts[i]
-		if strings.Contains(strings.ToLower(strings.TrimSpace(a.Name)), lower) {
+		if strings.Contains(strings.ToLower(normalize(a.Name)), lower) {
 			match = a
 			ambiguous = append(ambiguous, a.Name)
 		}
