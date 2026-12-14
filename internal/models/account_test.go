@@ -80,3 +80,15 @@ func TestAccountClearKISAccountNoCascadesKeyID(t *testing.T) {
 		t.Fatal("Toss link must survive a KIS clear")
 	}
 }
+
+func TestMatchAccountNameRejectsMultipleEqualMatches(t *testing.T) {
+	accounts := []Account{{Name: "ISA"}, {Name: "isa"}, {Name: "연금저축"}}
+	match, ambiguous := MatchAccountName(accounts, "isa", strings.EqualFold)
+	if match != nil || len(ambiguous) != 2 || ambiguous[0] != "ISA" || ambiguous[1] != "isa" {
+		t.Fatalf("got match=%v ambiguous=%v, want nil and [ISA isa]", match, ambiguous)
+	}
+	exact := func(a, b string) bool { return a == b }
+	if match, ambiguous := MatchAccountName(accounts, "isa", exact); match == nil || match.Name != "isa" || ambiguous != nil {
+		t.Fatalf("exact equality: got match=%v ambiguous=%v, want isa", match, ambiguous)
+	}
+}

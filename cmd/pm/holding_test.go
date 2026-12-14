@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 
 	"github.com/kadragon/portfolio-manager/internal/container"
@@ -302,5 +303,57 @@ func TestHoldingUnknownVerb(t *testing.T) {
 	}
 	if err := runHolding(ctx, c, nil); err == nil {
 		t.Fatal("expected error for no args")
+	}
+}
+
+func TestHoldingListTickerFilterAndBrief(t *testing.T) {
+	ctx := context.Background()
+	c := newHoldingContainer(t)
+	acc, aapl := holdingFixtures(t, ctx, c)
+	other, err := c.Accounts.Create(ctx, "연금저축", numeric.Zero)
+	if err != nil {
+		t.Fatalf("Accounts.Create: %v", err)
+	}
+	msft, err := c.Stocks.Create(ctx, "MSFT", aapl.GroupID)
+	if err != nil {
+		t.Fatalf("Stocks.Create: %v", err)
+	}
+	for _, h := range []struct {
+		account uuidx.UUID
+		stock   uuidx.UUID
+		qty     string
+	}{{acc.ID, msft.ID, "3"}, {acc.ID, aapl.ID, "10"}, {other.ID, aapl.ID, "16"}} {
+		if _, err := c.Holdings.Create(ctx, h.account, h.stock, mustDecimal(t, h.qty)); err != nil {
+			t.Fatalf("Create: %v", err)
+		}
+	}
+
+	for _, tc := range []struct {
+		name string
+		args []string
+		want string
+	}{
+		{"brief sorted by ticker", []string{"list", "-account", "ISA", "-brief"}, "AAPL\t\t10\nMSFT\t\t3\n"},
+		{"ticker filter with account", []string{"list", "-account", "연금저축", "-ticker", "aapl", "-brief"}, "AAPL\t\t16\n"},
+		{"ticker filter across accounts", []string{"list", "-ticker", "AAPL", "-brief"}, "AAPL\t\t10\tISA\nAAPL\t\t16\t연금저축\n"},
+		{"unknown ticker", []string{"list", "-ticker", "NVDA", "-brief"}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := captureDashboardOutput(t, func() error { return runHolding(ctx, c, tc.args) })
+			if string(got) != tc.want {
+				t.Fatalf("output = %q, want %q", got, tc.want)
+			}
+		})
+	}
+
+	got := captureDashboardOutput(t, func() error {
+		return runHolding(ctx, c, []string{"list", "-account", "ISA", "-ticker", "MSFT"})
+	})
+	var rows []holdingOutput
+	if err := json.Unmarshal(got, &rows); err != nil {
+		t.Fatalf("unmarshal %q: %v", got, err)
+	}
+	if len(rows) != 1 || rows[0].Ticker != "MSFT" {
+		t.Fatalf("JSON rows = %+v, want only MSFT", rows)
 	}
 }

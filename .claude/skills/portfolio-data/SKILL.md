@@ -1,15 +1,16 @@
 ---
 name: portfolio-data
 description: >-
-  Create, read, update, and delete accounts, groups, stocks, deposits, and
-  holdings in the portfolio-manager DB, and show the dashboard — via
-  `go run ./cmd/pm`, the CLI that replaced the web UI. Use for direct
-  portfolio data edits: "계좌 추가해줘", "계좌 목록 보여줘", "예수금 얼마로 바꿔줘", "입금
-  기록해줘", "이번 달 적립금 입력", "종목 추가해줘", "종목을 다른 그룹으로 옮겨줘", "보유수량
-  수정해줘", "이 종목 삭제해줘", "그룹 목표비중 바꿔줘", "지금 포트폴리오 어때?", "대시보드
-  보여줘", "총 자산 얼마야" — excluding rebalancing trades (→
-  rebalance-plan/execute-rebalance-plan) and broker sync/price refresh (→
-  portfolio-sync).
+  Keep the portfolio-manager DB (`go run ./cmd/pm`) matching reality. Use this skill whenever the
+  user states a fact about their real accounts that the DB should now reflect, even in passing or
+  mixed with other requests: trades they made themselves (in a broker app, or by hand from a
+  rebalance instruction sheet), resulting share counts, remaining cash (예수금), or money deposited or
+  contributed (입금/적립금). Typical phrasing: "다 체결했어, 069500 12주 됐고 예수금 8천원 남음", "50만원 추가 입금했어". Also
+  use it for explicit CRUD on accounts, groups/target weights, stocks, holdings, deposits and cached
+  prices, and for dashboard or total-asset questions ("포트폴리오 어때?", "총 자산 얼마야"). Do NOT use it to
+  decide what to buy or allocate (→ rebalance-plan), to place orders (→ execute-rebalance-plan), to
+  pull data from the broker API or refresh prices (→ portfolio-sync), or to debug sync/API errors (→
+  kis-debug).
 ---
 
 # Portfolio Data
@@ -25,7 +26,7 @@ account   list | get -id | add -name -cash | update -id [-name -cash -kis-accoun
 group     list | get -id | add -name -target | update -id [-name -target] | delete -id
 stock     list [-group] | get -id | add -group -ticker | update -id [-ticker -exchange -name -asset-class -security-group] | move -id -group | delete -id
 deposit   list | get -id | add -amount -date [-note] | update -id [-amount -date -note] | delete -id
-holding   list [-account] | get -id | add -account -stock -qty | add-by-ticker -account -ticker -qty | bulk -account -updates | update -id -qty | delete -id
+holding   list [-account -ticker T -brief] | get -id | add -account -stock -qty | add-by-ticker -account -ticker -qty | bulk -account -updates | update -id -qty | delete -id
 price     list -ticker T [-from DATE -to DATE -limit N] | set -ticker T -date DATE -price P [-currency C -name N -exchange E] | delete -ticker T -date DATE
 order-execution list [-limit N] [-ticker T] [-status STATUS]
 dashboard [-no-change-rates] [-sort {value,1d,1m,6m,1y}] [-asc] [-benchmark-mode {lump-sum,timing-matched}]
@@ -81,6 +82,10 @@ without re-reading the full collection. Never guess or fabricate a UUID.
   `stock add -group <ref> -ticker <t>` first, then retry.
 - `holding list` without `-account` returns all accounts. Holding list/get output includes the
   account name, ticker, stock name, group ID, and group name alongside the stored IDs.
+  `-ticker T` narrows it to one ticker (combinable with `-account`). `-brief` prints one
+  tab-separated line per holding — ticker, stock name, quantity (plus account name when
+  `-account` is omitted) — sorted by ticker: use it to check quantities against a list the user
+  gives you instead of post-processing the JSON.
 - `price set` corrects one cached daily close. For a new `(ticker,date)` row, `-currency` and
   `-name` are required; when updating an existing row, omitted metadata is preserved.
 - `order-execution list` is read-only and intentionally omits the broker `RawResponse` payload.
