@@ -190,6 +190,35 @@ func TestOrderExecutionService_PlaceOrder_NoBrokerLinked(t *testing.T) {
 	}
 }
 
+func TestOrderExecutionService_PlaceOrder_RejectsWhitespaceCollision(t *testing.T) {
+	for _, tc := range []struct{ kisName, tossName, query string }{
+		{"ISA", "ISA ", "ISA "},
+		{"isa", " ISA ", "ISA"},
+		{"ISA", "isa ", "ISA"},
+	} {
+		t.Run(tc.kisName+"/"+tc.tossName, func(t *testing.T) {
+			accounts := &fakeAccountLister{accounts: []models.Account{
+				kisAccount(tc.kisName, nil),
+				tossAccount(tc.tossName, 43),
+			}}
+			executions := &fakeExecutionRecorder{}
+			factory := func(_ *int64, _, _ string) (KISOrderClient, error) {
+				return &fakeKISOrderClient{resp: map[string]any{"rt_cd": "0"}}, nil
+			}
+			toss := &fakeTossOrderClient{}
+			svc := NewOrderExecutionService(accounts, executions, factory, toss)
+
+			_, err := svc.PlaceOrder(context.Background(), tc.query, "069500", "buy", 1, "", "KRW", "")
+			if err == nil || !strings.Contains(err.Error(), "is ambiguous") {
+				t.Errorf("want ambiguity error, got %v", err)
+			}
+			if len(executions.calls) != 0 || toss.calledSeq != "" {
+				t.Fatal("an ambiguous account must be rejected before placing an order")
+			}
+		})
+	}
+}
+
 func TestOrderExecutionService_PlaceOrder_KISFailureStillRecorded(t *testing.T) {
 	acct := kisAccount("ISA", nil)
 	accounts := &fakeAccountLister{accounts: []models.Account{acct}}
@@ -372,12 +401,12 @@ func TestOrderExecutionService_PlaceOrder_TossPassesLimitPrice(t *testing.T) {
 }
 
 func TestOrderAccountNameCase(t *testing.T) {
-	svc := NewOrderExecutionService(&fakeAccountLister{accounts: []models.Account{{Name: "ISA-2"}, {Name: "ISA"}}}, &fakeExecutionRecorder{}, nil, nil)
+	svc := NewOrderExecutionService(&fakeAccountLister{accounts: []models.Account{{Name: "ISA-2"}, {Name: " ISA\t"}}}, &fakeExecutionRecorder{}, nil, nil)
 	ctx := context.Background()
-	if got, err := svc.findAccount(ctx, " isa "); err != nil || got.Name != "ISA" {
+	if got, err := svc.findAccount(ctx, " isa "); err != nil || got.Name != " ISA\t" {
 		t.Fatalf("got %q, %v", got.Name, err)
 	}
-	if _, err := svc.findAccount(ctx, "sa"); err == nil || err.Error() != `account name "sa" is ambiguous, matches: ISA-2, ISA` {
+	if _, err := svc.findAccount(ctx, "sa"); err == nil || err.Error() != "account name \"sa\" is ambiguous, matches: ISA-2,  ISA\t" {
 		t.Fatalf("unexpected ambiguity: %v", err)
 	}
 }
