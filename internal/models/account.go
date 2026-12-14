@@ -126,21 +126,28 @@ func ParseKISAccountNo(s string) (cano, acntPrdtCd string, err error) {
 	return d[:8], d[8:], nil
 }
 
-// MatchAccountName prefers a unique full match, then a unique case-insensitive
-// substring. A unique case-exact match breaks ties among full matches.
+// MatchAccountRef checks the UUID first, then prefers a unique full name match
+// or a unique case-insensitive substring. A unique case-exact name breaks ties.
 // Ambiguity returns the original candidate names in input order.
-func MatchAccountName(accounts []Account, name string, equal func(string, string) bool) (match *Account, ambiguous []string) {
-	return matchAccountName(accounts, name, equal, func(value string) string { return value })
+func MatchAccountRef(accounts []Account, name string, equal func(string, string) bool) (match *Account, ambiguous []string) {
+	return matchAccountRef(accounts, name, equal, func(value string) string { return value })
 }
 
-// MatchOrderAccountName compares names after trimming surrounding whitespace.
+// MatchOrderAccountRef matches UUIDs or compares names after trimming whitespace.
 // Multiple full matches involving a padded name are ambiguous because trimming
 // must never change which account a previously valid order selects.
-func MatchOrderAccountName(accounts []Account, name string) (match *Account, ambiguous []string) {
-	return matchAccountName(accounts, strings.TrimSpace(name), strings.EqualFold, strings.TrimSpace)
+func MatchOrderAccountRef(accounts []Account, name string) (match *Account, ambiguous []string) {
+	return matchAccountRef(accounts, strings.TrimSpace(name), strings.EqualFold, strings.TrimSpace)
 }
 
-func matchAccountName(accounts []Account, name string, equal func(string, string) bool, normalize func(string) string) (match *Account, ambiguous []string) {
+func matchAccountRef(accounts []Account, name string, equal func(string, string) bool, normalize func(string) string) (match *Account, ambiguous []string) {
+	if id, err := uuidx.Parse(name); err == nil {
+		for i := range accounts {
+			if accounts[i].ID == id {
+				return &accounts[i], nil
+			}
+		}
+	}
 	normalizedMatch := false
 	for i := range accounts {
 		rawName := accounts[i].Name

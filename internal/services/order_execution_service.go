@@ -2,8 +2,10 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/kadragon/portfolio-manager/internal/models"
 	"github.com/kadragon/portfolio-manager/internal/numeric"
@@ -80,12 +82,12 @@ func NewOrderExecutionService(
 	}
 }
 
-// PlaceOrder finds the account by name, routes the order to its linked broker,
+// PlaceOrder finds the account by UUID or name, routes the order to its linked broker,
 // and always persists an OrderExecutionRecord — even on failure — so the
 // attempt is auditable. The returned error is non-nil only for problems that
 // prevented an order attempt (unknown account, no broker link, bad input);
-// a broker-side rejection is reported via record.Status == "failed" (or
-// "unconfirmed" for a KIS reply with no readable result code) instead.
+// a broker-side rejection is recorded as "failed". A KIS order with an
+// unknown outcome is recorded as "unconfirmed".
 func (s *OrderExecutionService) PlaceOrder(
 	ctx context.Context,
 	accountName, ticker, side string,
@@ -158,6 +160,12 @@ func (s *OrderExecutionService) PlaceOrder(
 	}
 
 	status, message := classifyOrderResult(account.Broker(), raw, placeErr)
+	if status == "unconfirmed" && ctx.Err() != nil {
+		// The order deadline may expire before the audit write can start.
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+	}
 	record, cerr := s.executions.Create(ctx, ticker, side, quantity, currency, status, message, exchange, orderType, priceDec, raw)
 	if cerr != nil {
 		// The order attempt itself (status/message) already happened and must not
@@ -178,9 +186,7 @@ func (s *OrderExecutionService) PlaceOrder(
 	return record, nil
 }
 
-// findAccount resolves an account by exact (case-insensitive) name match, or
-// falls back to a unique case-insensitive substring match — erroring if the
-// name matches zero or more than one account.
+// findAccount resolves a UUID, then looks for a full or unique substring name match.
 func (s *OrderExecutionService) findAccount(ctx context.Context, name string) (models.Account, error) {
 	accounts, err := s.accounts.ListAll(ctx)
 	if err != nil {
@@ -191,7 +197,7 @@ func (s *OrderExecutionService) findAccount(ctx context.Context, name string) (m
 	if name == "" {
 		return models.Account{}, fmt.Errorf("account name must not be empty")
 	}
-	account, ambiguous := models.MatchOrderAccountName(accounts, name)
+	account, ambiguous := models.MatchOrderAccountRef(accounts, name)
 	if len(ambiguous) > 0 {
 		return models.Account{}, fmt.Errorf("account name %q is ambiguous, matches: %s", name, strings.Join(ambiguous, ", "))
 	}
@@ -201,15 +207,14 @@ func (s *OrderExecutionService) findAccount(ctx context.Context, name string) (m
 	return *account, nil
 }
 
-// classifyOrderResult reports the outcome of an order attempt as a persistable
-// status. A transport/client error is "failed". On KIS, only the string rt_cd
-// "0" is a success: the client accepts any decodable HTTP 200, so a missing or
-// non-string rt_cd is "unconfirmed" — the broker may still have accepted the
-// order, so it must not be retried like a rejection before the account is
-// synced (the raw response is persisted alongside). Toss's client already errors on a
-// missing orderId, so any non-error Toss response is a success.
+// classifyOrderResult converts broker responses to audit statuses. A KIS order
+// POST timeout or a reply without a readable result code leaves the outcome
+// unknown. Toss's client already checks for an order ID.
 func classifyOrderResult(broker models.Broker, raw map[string]any, err error) (status, message string) {
 	if err != nil {
+		if broker == models.BrokerKIS && errors.Is(err, models.ErrOrderSubmissionTimeout) {
+			return "unconfirmed", fmt.Sprintf("%v; check KIS order history before retrying", err)
+		}
 		return "failed", err.Error()
 	}
 	if broker != models.BrokerKIS {
@@ -217,7 +222,7 @@ func classifyOrderResult(broker models.Broker, raw map[string]any, err error) (s
 	}
 	rtCode, ok := raw["rt_cd"].(string)
 	if !ok {
-		return "unconfirmed", "KIS order response has no string rt_cd; sync the account before retrying"
+		return "unconfirmed", "KIS order response has no string rt_cd; check KIS order history before retrying"
 	}
 	if rtCode != "0" {
 		msg, _ := raw["msg1"].(string)

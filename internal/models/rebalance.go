@@ -1,6 +1,8 @@
 package models
 
 import (
+	"errors"
+
 	"github.com/kadragon/portfolio-manager/internal/ktime"
 	"github.com/kadragon/portfolio-manager/internal/numeric"
 	"github.com/kadragon/portfolio-manager/internal/uuidx"
@@ -35,6 +37,9 @@ type OrderIntent struct {
 	// LimitPrice is the limit price for a limit order; empty means market.
 	LimitPrice string
 }
+
+// ErrOrderSubmissionTimeout indicates the order POST timed out and its outcome is unknown.
+var ErrOrderSubmissionTimeout = errors.New("order submission timed out")
 
 // OrderExecutionRecord is the persisted form of a KIS order execution.
 type OrderExecutionRecord struct {

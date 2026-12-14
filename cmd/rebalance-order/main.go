@@ -21,7 +21,7 @@ import (
 )
 
 func main() {
-	account := flag.String("account", "", "account name, exact or unique substring match (e.g. ISA, TOSS)")
+	account := flag.String("account", "", "account UUID, exact name, or unique name substring (e.g. ISA, TOSS)")
 	ticker := flag.String("ticker", "", "ticker symbol")
 	side := flag.String("side", "", "buy or sell")
 	qty := flag.Int("qty", 0, "share quantity")
@@ -33,7 +33,7 @@ func main() {
 
 	normSide := strings.ToLower(strings.TrimSpace(*side))
 	if *account == "" || *ticker == "" || *qty <= 0 || (normSide != "buy" && normSide != "sell") {
-		fmt.Fprintln(os.Stderr, "usage: rebalance-order -account NAME -ticker TICKER -side buy|sell -qty N [-exchange NASD] [-currency KRW] [-yes]")
+		fmt.Fprintln(os.Stderr, "usage: rebalance-order -account NAME_OR_UUID -ticker TICKER -side buy|sell -qty N [-exchange NASD] [-currency KRW] [-yes]")
 		os.Exit(2)
 	}
 

@@ -105,17 +105,17 @@ market data (no account required):
   indicator-candles  -symbol S -interval 1m|1d [-count N] [-before RFC3339]
   investor-trading   -symbol KOSPI|KOSDAQ -interval 1d|1w|1mo|1y [-count N] [-until YYYY-MM-DD]
 
-account/order data (require -account NAME, resolved to a Toss-linked account):
+account/order data (require -account NAME_OR_UUID, resolved to a Toss-linked account):
   accounts
-  holdings            -account NAME [-symbol T]
-  orders              -account NAME -status OPEN|CLOSED [-symbol T] [-from DATE] [-to DATE] [-cursor C] [-limit N]
-  tax-harvest         -account NAME -headroom-krw KRW [-quantity-decimals 0..6] [-history-tolerance SHARES]
-  order               -account NAME -order-id ID
-  conditional-orders  -account NAME -status OPEN|CLOSED [-symbol T] [-cursor C] [-limit N]
-  conditional-order   -account NAME -conditional-order-id ID
-  buying-power        -account NAME -currency KRW|USD
-  sellable-quantity   -account NAME -symbol T
-  commissions         -account NAME
+  holdings            -account NAME_OR_UUID [-symbol T]
+  orders              -account NAME_OR_UUID -status OPEN|CLOSED [-symbol T] [-from DATE] [-to DATE] [-cursor C] [-limit N]
+  tax-harvest         -account NAME_OR_UUID -headroom-krw KRW [-quantity-decimals 0..6] [-history-tolerance SHARES]
+  order               -account NAME_OR_UUID -order-id ID
+  conditional-orders  -account NAME_OR_UUID -status OPEN|CLOSED [-symbol T] [-cursor C] [-limit N]
+  conditional-order   -account NAME_OR_UUID -conditional-order-id ID
+  buying-power        -account NAME_OR_UUID -currency KRW|USD
+  sellable-quantity   -account NAME_OR_UUID -symbol T
+  commissions         -account NAME_OR_UUID
 
 Every subcommand prints indented JSON to stdout and exits non-zero on error.`)
 	return nil
@@ -132,7 +132,7 @@ func requireToss(c *container.Container) (*toss.Client, error) {
 // tossAccountSeq resolves name to an account and returns its Toss accountSeq
 // as a string, or an error if the account isn't Toss-linked.
 func tossAccountSeq(ctx context.Context, c *container.Container, name string) (string, error) {
-	acct, err := resolveAccountByName(ctx, c, name)
+	acct, err := resolveAccountRef(ctx, c, name)
 	if err != nil {
 		return "", err
 	}
@@ -590,7 +590,7 @@ func tossHoldings(ctx context.Context, c *container.Container, args []string) er
 		return err
 	}
 	fs := flag.NewFlagSet("pm toss holdings", flag.ExitOnError)
-	account := fs.String("account", "", "account name (required)")
+	account := fs.String("account", "", "account name or UUID (required)")
 	symbol := fs.String("symbol", "", "filter to a single symbol")
 	if err := parseFlags(fs, args); err != nil {
 		return err
@@ -612,7 +612,7 @@ func tossOrders(ctx context.Context, c *container.Container, args []string) erro
 		return err
 	}
 	fs := flag.NewFlagSet("pm toss orders", flag.ExitOnError)
-	account := fs.String("account", "", "account name (required)")
+	account := fs.String("account", "", "account name or UUID (required)")
 	status := fs.String("status", "", "OPEN or CLOSED (required)")
 	symbol := fs.String("symbol", "", "filter to a single symbol")
 	from := fs.String("from", "", "YYYY-MM-DD range start")
@@ -649,7 +649,7 @@ func tossOrder(ctx context.Context, c *container.Container, args []string) error
 		return err
 	}
 	fs := flag.NewFlagSet("pm toss order", flag.ExitOnError)
-	account := fs.String("account", "", "account name (required)")
+	account := fs.String("account", "", "account name or UUID (required)")
 	orderID := fs.String("order-id", "", "order id (required)")
 	if err := parseFlags(fs, args); err != nil {
 		return err
@@ -674,7 +674,7 @@ func tossConditionalOrders(ctx context.Context, c *container.Container, args []s
 		return err
 	}
 	fs := flag.NewFlagSet("pm toss conditional-orders", flag.ExitOnError)
-	account := fs.String("account", "", "account name (required)")
+	account := fs.String("account", "", "account name or UUID (required)")
 	status := fs.String("status", "", "OPEN or CLOSED (required)")
 	symbol := fs.String("symbol", "", "filter to a single symbol")
 	cursor := fs.String("cursor", "", "pagination cursor")
@@ -707,7 +707,7 @@ func tossConditionalOrder(ctx context.Context, c *container.Container, args []st
 		return err
 	}
 	fs := flag.NewFlagSet("pm toss conditional-order", flag.ExitOnError)
-	account := fs.String("account", "", "account name (required)")
+	account := fs.String("account", "", "account name or UUID (required)")
 	conditionalOrderID := fs.String("conditional-order-id", "", "conditional order id (required)")
 	if err := parseFlags(fs, args); err != nil {
 		return err
@@ -732,7 +732,7 @@ func tossBuyingPower(ctx context.Context, c *container.Container, args []string)
 		return err
 	}
 	fs := flag.NewFlagSet("pm toss buying-power", flag.ExitOnError)
-	account := fs.String("account", "", "account name (required)")
+	account := fs.String("account", "", "account name or UUID (required)")
 	currency := fs.String("currency", "", "KRW or USD (required)")
 	if err := parseFlags(fs, args); err != nil {
 		return err
@@ -757,7 +757,7 @@ func tossSellableQuantity(ctx context.Context, c *container.Container, args []st
 		return err
 	}
 	fs := flag.NewFlagSet("pm toss sellable-quantity", flag.ExitOnError)
-	account := fs.String("account", "", "account name (required)")
+	account := fs.String("account", "", "account name or UUID (required)")
 	symbol := fs.String("symbol", "", "symbol (required)")
 	if err := parseFlags(fs, args); err != nil {
 		return err
@@ -782,7 +782,7 @@ func tossCommissions(ctx context.Context, c *container.Container, args []string)
 		return err
 	}
 	fs := flag.NewFlagSet("pm toss commissions", flag.ExitOnError)
-	account := fs.String("account", "", "account name (required)")
+	account := fs.String("account", "", "account name or UUID (required)")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}

@@ -431,7 +431,7 @@ func TestClassifyOrderResult(t *testing.T) {
 		{"kis empty body", models.BrokerKIS, map[string]any{}, nil, "unconfirmed"},
 		{"kis nil body", models.BrokerKIS, nil, nil, "unconfirmed"},
 		{"kis numeric rt_cd", models.BrokerKIS, map[string]any{"rt_cd": float64(0)}, nil, "unconfirmed"},
-		{"kis transport error", models.BrokerKIS, nil, errors.New("timeout"), "failed"},
+		{"kis pre-submission timeout", models.BrokerKIS, nil, context.DeadlineExceeded, "failed"},
 		{"toss ok without rt_cd", models.BrokerToss, map[string]any{"orderId": "x"}, nil, "success"},
 		{"toss error", models.BrokerToss, nil, errors.New("boom"), "failed"},
 	} {
@@ -444,5 +444,19 @@ func TestClassifyOrderResult(t *testing.T) {
 				t.Fatalf("%s result has empty message", status)
 			}
 		})
+	}
+}
+
+func TestOrderExecutionService_PlaceOrder_AccountUUID(t *testing.T) {
+	first := tossAccount("ISA", 123)
+	second := tossAccount("ISA", 456)
+	accounts := &fakeAccountLister{accounts: []models.Account{first, second}}
+	client := &fakeTossOrderClient{resp: map[string]any{"orderId": "test"}}
+	svc := NewOrderExecutionService(accounts, &fakeExecutionRecorder{}, nil, client)
+	if _, err := svc.PlaceOrder(context.Background(), second.ID.String(), "QQQ", "buy", 1, "", "USD", ""); err != nil {
+		t.Fatal(err)
+	}
+	if client.calledSeq != "456" || client.calledIntent.AccountID != second.ID {
+		t.Fatalf("order routed to seq %q and account %s", client.calledSeq, client.calledIntent.AccountID)
 	}
 }

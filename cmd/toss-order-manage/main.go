@@ -39,13 +39,13 @@ import (
 )
 
 const usage = `usage:
-  toss-order-manage -account NAME -action create-amount -symbol US_TICKER -side BUY|SELL -order-amount USD_AMOUNT [-client-order-id ID] [-confirm-high-value-order] [-yes]
-  toss-order-manage -account NAME -action create-fractional-sell -symbol US_TICKER -quantity N [-client-order-id ID] [-confirm-high-value-order] [-yes]
-  toss-order-manage -account NAME -action modify -order-id ID -order-type LIMIT|MARKET [-quantity N] [-price P] [-confirm-high-value-order] [-yes]
-  toss-order-manage -account NAME -action cancel -order-id ID [-yes]
-  toss-order-manage -account NAME -action create-conditional -symbol T -type SINGLE|OCO|OTO -quantity N [-order-type LIMIT|MARKET] [-expire-date YYYY-MM-DD] -first-side BUY|SELL -first-trigger-price P [-first-order-price P] [-second-side BUY|SELL] [-second-trigger-price P] [-second-order-price P] [-client-order-id ID] [-confirm-high-value-order] [-yes]
-  toss-order-manage -account NAME -action modify-conditional -conditional-order-id ID -type SINGLE|OCO|OTO -quantity N -order-type LIMIT|MARKET -expire-date YYYY-MM-DD -first-side BUY|SELL -first-trigger-price P [-first-order-price P] [-second-side BUY|SELL] [-second-trigger-price P] [-second-order-price P] [-confirm-high-value-order] [-yes]
-  toss-order-manage -account NAME -action cancel-conditional -conditional-order-id ID [-yes]
+  toss-order-manage -account NAME_OR_UUID -action create-amount -symbol US_TICKER -side BUY|SELL -order-amount USD_AMOUNT [-client-order-id ID] [-confirm-high-value-order] [-yes]
+  toss-order-manage -account NAME_OR_UUID -action create-fractional-sell -symbol US_TICKER -quantity N [-client-order-id ID] [-confirm-high-value-order] [-yes]
+  toss-order-manage -account NAME_OR_UUID -action modify -order-id ID -order-type LIMIT|MARKET [-quantity N] [-price P] [-confirm-high-value-order] [-yes]
+  toss-order-manage -account NAME_OR_UUID -action cancel -order-id ID [-yes]
+  toss-order-manage -account NAME_OR_UUID -action create-conditional -symbol T -type SINGLE|OCO|OTO -quantity N [-order-type LIMIT|MARKET] [-expire-date YYYY-MM-DD] -first-side BUY|SELL -first-trigger-price P [-first-order-price P] [-second-side BUY|SELL] [-second-trigger-price P] [-second-order-price P] [-client-order-id ID] [-confirm-high-value-order] [-yes]
+  toss-order-manage -account NAME_OR_UUID -action modify-conditional -conditional-order-id ID -type SINGLE|OCO|OTO -quantity N -order-type LIMIT|MARKET -expire-date YYYY-MM-DD -first-side BUY|SELL -first-trigger-price P [-first-order-price P] [-second-side BUY|SELL] [-second-trigger-price P] [-second-order-price P] [-confirm-high-value-order] [-yes]
+  toss-order-manage -account NAME_OR_UUID -action cancel-conditional -conditional-order-id ID [-yes]
 
 create-amount: US market orders only; accepted during US regular market hours only
 create-fractional-sell: US MARKET SELL by (possibly fractional) share quantity; accepted from US regular open until 1 hour before close
@@ -57,7 +57,7 @@ var koreaStandardTime = time.FixedZone("KST", 9*60*60)
 var decimalAmountPattern = regexp.MustCompile(`^\d+(\.\d+)?$`)
 
 func main() {
-	account := flag.String("account", "", "account name, exact or unique substring match; must be linked to a Toss accountSeq")
+	account := flag.String("account", "", "account UUID, exact name, or unique name substring; must be linked to a Toss accountSeq")
 	action := flag.String("action", "", "create-amount|create-fractional-sell|modify|cancel|create-conditional|modify-conditional|cancel-conditional")
 	orderID := flag.String("order-id", "", "existing order ID (modify/cancel)")
 	conditionalOrderID := flag.String("conditional-order-id", "", "existing conditional order ID (modify-conditional/cancel-conditional)")
@@ -530,7 +530,7 @@ func resolveTossAccountSeq(ctx context.Context, c *container.Container, name str
 		return "", fmt.Errorf("list accounts: %w", err)
 	}
 
-	account, ambiguous := models.MatchOrderAccountName(accounts, name)
+	account, ambiguous := models.MatchOrderAccountRef(accounts, name)
 	if len(ambiguous) > 0 {
 		return "", fmt.Errorf("ambiguous account name %q matches multiple accounts: %s", name, strings.Join(ambiguous, ", "))
 	}

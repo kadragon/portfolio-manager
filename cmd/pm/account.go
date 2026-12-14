@@ -115,14 +115,15 @@ func accountAdd(ctx context.Context, c *container.Container, args []string) erro
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
-	if strings.TrimSpace(*name) == "" {
+	accountName := strings.TrimSpace(*name)
+	if accountName == "" {
 		return fmt.Errorf("-name is required")
 	}
 	cashDec, err := numeric.FromString(*cash)
 	if err != nil {
 		return fmt.Errorf("invalid -cash: %w", err)
 	}
-	account, err := c.Accounts.Create(ctx, *name, cashDec)
+	account, err := c.Accounts.Create(ctx, accountName, cashDec)
 	if err != nil {
 		return fmt.Errorf("create account: %w", err)
 	}
@@ -162,7 +163,10 @@ func accountUpdate(ctx context.Context, c *container.Container, args []string) e
 
 	next := *existing
 	if seen["name"] {
-		next.Name = *name
+		next.Name = strings.TrimSpace(*name)
+		if next.Name == "" {
+			return fmt.Errorf("-name must not be blank")
+		}
 	}
 	if seen["cash"] {
 		d, err := numeric.FromString(*cash)
