@@ -33,7 +33,7 @@ Pre-commit hooks run pyright, ruff, bandit, and pytest automatically. All must p
 
 ## `draft` — Documentation
 
-Write or update `docs/`. Ground every claim in current code. Do not modify production code. If the doc reveals a missing constraint, add to `tasks.md`.
+Write or update `docs/`. Ground every claim in current code. Do not modify production code. If the doc reveals a missing constraint, add a GitHub issue labeled `task-queue`.
 
 ## `constrain` — Architectural Enforcement
 
