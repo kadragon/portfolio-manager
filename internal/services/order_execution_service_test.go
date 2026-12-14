@@ -381,3 +381,39 @@ func TestOrderAccountNameCase(t *testing.T) {
 		t.Fatalf("unexpected ambiguity: %v", err)
 	}
 }
+
+func TestOrderAccountNameCaseVariantsAmbiguous(t *testing.T) {
+	svc := NewOrderExecutionService(&fakeAccountLister{accounts: []models.Account{{Name: "ISA"}, {Name: "isa"}}}, &fakeExecutionRecorder{}, nil, nil)
+	if _, err := svc.findAccount(context.Background(), "Isa"); err == nil || err.Error() != `account name "Isa" is ambiguous, matches: ISA, isa` {
+		t.Fatalf("want ambiguity error, got %v", err)
+	}
+}
+
+func TestClassifyOrderResult(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		broker models.Broker
+		raw    map[string]any
+		err    error
+		status string
+	}{
+		{"kis ok", models.BrokerKIS, map[string]any{"rt_cd": "0"}, nil, "success"},
+		{"kis business error", models.BrokerKIS, map[string]any{"rt_cd": "1", "msg1": "잔고부족"}, nil, "failed"},
+		{"kis empty body", models.BrokerKIS, map[string]any{}, nil, "unconfirmed"},
+		{"kis nil body", models.BrokerKIS, nil, nil, "unconfirmed"},
+		{"kis numeric rt_cd", models.BrokerKIS, map[string]any{"rt_cd": float64(0)}, nil, "unconfirmed"},
+		{"kis transport error", models.BrokerKIS, nil, errors.New("timeout"), "failed"},
+		{"toss ok without rt_cd", models.BrokerToss, map[string]any{"orderId": "x"}, nil, "success"},
+		{"toss error", models.BrokerToss, nil, errors.New("boom"), "failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			status, msg := classifyOrderResult(tc.broker, tc.raw, tc.err)
+			if status != tc.status {
+				t.Fatalf("status = %q (%q), want %q", status, msg, tc.status)
+			}
+			if status != "success" && msg == "" {
+				t.Fatalf("%s result has empty message", status)
+			}
+		})
+	}
+}

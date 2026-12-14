@@ -84,7 +84,8 @@ func NewOrderExecutionService(
 // and always persists an OrderExecutionRecord — even on failure — so the
 // attempt is auditable. The returned error is non-nil only for problems that
 // prevented an order attempt (unknown account, no broker link, bad input);
-// a broker-side rejection is reported via record.Status == "failed" instead.
+// a broker-side rejection is reported via record.Status == "failed" (or
+// "unconfirmed" for a KIS reply with no readable result code) instead.
 func (s *OrderExecutionService) PlaceOrder(
 	ctx context.Context,
 	accountName, ticker, side string,
@@ -156,7 +157,7 @@ func (s *OrderExecutionService) PlaceOrder(
 		return models.OrderExecutionRecord{}, account.NotLinkedError()
 	}
 
-	status, message := classifyOrderResult(raw, placeErr)
+	status, message := classifyOrderResult(account.Broker(), raw, placeErr)
 	record, cerr := s.executions.Create(ctx, ticker, side, quantity, currency, status, message, exchange, orderType, priceDec, raw)
 	if cerr != nil {
 		// The order attempt itself (status/message) already happened and must not
@@ -201,15 +202,28 @@ func (s *OrderExecutionService) findAccount(ctx context.Context, name string) (m
 }
 
 // classifyOrderResult reports the outcome of an order attempt as a persistable
-// status. A transport/client error is "failed". Otherwise KIS's rt_cd ("0" =
-// success) determines the outcome; Toss's client already errors on a missing
-// orderId, so any non-error Toss response is a success.
-func classifyOrderResult(raw map[string]any, err error) (status, message string) {
+// status. A transport/client error is "failed". On KIS, only the string rt_cd
+// "0" is a success: the client accepts any decodable HTTP 200, so a missing or
+// non-string rt_cd is "unconfirmed" — the broker may still have accepted the
+// order, so it must not be retried like a rejection before the account is
+// synced (the raw response is persisted alongside). Toss's client already errors on a
+// missing orderId, so any non-error Toss response is a success.
+func classifyOrderResult(broker models.Broker, raw map[string]any, err error) (status, message string) {
 	if err != nil {
 		return "failed", err.Error()
 	}
-	if rtCode, ok := raw["rt_cd"].(string); ok && rtCode != "0" {
+	if broker != models.BrokerKIS {
+		return "success", ""
+	}
+	rtCode, ok := raw["rt_cd"].(string)
+	if !ok {
+		return "unconfirmed", "KIS order response has no string rt_cd; sync the account before retrying"
+	}
+	if rtCode != "0" {
 		msg, _ := raw["msg1"].(string)
+		if msg == "" {
+			msg = "KIS order rejected: rt_cd=" + rtCode
+		}
 		return "failed", msg
 	}
 	return "success", ""

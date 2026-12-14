@@ -1,9 +1,11 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"flag"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -56,6 +58,8 @@ func runHolding(ctx context.Context, c *container.Container, args []string) erro
 func holdingList(ctx context.Context, c *container.Container, args []string) error {
 	fs := flag.NewFlagSet("pm holding list", flag.ExitOnError)
 	account := fs.String("account", "", "account name; omit to list all")
+	ticker := fs.String("ticker", "", "only the holding(s) of this ticker")
+	brief := fs.Bool("brief", false, "one tab-separated line per holding (ticker, name, quantity[, account when -account is omitted]), sorted by ticker")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
@@ -79,7 +83,27 @@ func holdingList(ctx context.Context, c *container.Container, args []string) err
 	if err != nil {
 		return err
 	}
+	if t := strings.TrimSpace(*ticker); t != "" {
+		output = slices.DeleteFunc(output, func(h holdingOutput) bool { return !strings.EqualFold(h.Ticker, t) })
+	}
+	if *brief {
+		printHoldingsBrief(output, strings.TrimSpace(*account) == "")
+		return nil
+	}
 	return printJSON(output)
+}
+
+func printHoldingsBrief(holdings []holdingOutput, withAccount bool) {
+	slices.SortStableFunc(holdings, func(a, b holdingOutput) int {
+		return cmp.Or(cmp.Compare(a.Ticker, b.Ticker), cmp.Compare(a.AccountName, b.AccountName))
+	})
+	for _, h := range holdings {
+		line := h.Ticker + "\t" + h.StockName + "\t" + h.Quantity.String()
+		if withAccount {
+			line += "\t" + h.AccountName
+		}
+		fmt.Println(line)
+	}
 }
 
 func holdingGet(ctx context.Context, c *container.Container, args []string) error {
