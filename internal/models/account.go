@@ -126,14 +126,14 @@ func ParseKISAccountNo(s string) (cano, acntPrdtCd string, err error) {
 	return d[:8], d[8:], nil
 }
 
-// MatchAccountName prefers a unique full match, then a unique case-insensitive
-// substring. Account names are not unique, so several full matches (e.g. "ISA"
-// and "isa" under strings.EqualFold) are ambiguous rather than first-wins,
-// unless exactly one of them is a case-exact match. An ambiguous query returns
-// candidate names in input order.
+// MatchAccountName trims surrounding whitespace before comparing names. It
+// prefers a unique full match, then a unique case-insensitive substring.
+// When several full matches exist, a unique case-exact match wins. Ambiguity
+// returns the original candidate names in input order.
 func MatchAccountName(accounts []Account, name string, equal func(string, string) bool) (match *Account, ambiguous []string) {
+	name = strings.TrimSpace(name)
 	for i := range accounts {
-		if equal(accounts[i].Name, name) {
+		if equal(strings.TrimSpace(accounts[i].Name), name) {
 			match = &accounts[i]
 			ambiguous = append(ambiguous, accounts[i].Name)
 		}
@@ -141,7 +141,7 @@ func MatchAccountName(accounts []Account, name string, equal func(string, string
 	if len(ambiguous) > 1 {
 		var exact *Account
 		for i := range accounts {
-			if accounts[i].Name == name {
+			if strings.TrimSpace(accounts[i].Name) == name {
 				if exact != nil {
 					return nil, ambiguous
 				}
@@ -160,7 +160,7 @@ func MatchAccountName(accounts []Account, name string, equal func(string, string
 	lower := strings.ToLower(name)
 	for i := range accounts {
 		a := &accounts[i]
-		if strings.Contains(strings.ToLower(a.Name), lower) {
+		if strings.Contains(strings.ToLower(strings.TrimSpace(a.Name)), lower) {
 			match = a
 			ambiguous = append(ambiguous, a.Name)
 		}
