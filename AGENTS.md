@@ -55,7 +55,8 @@ See `docs/delegation.md` — hard stops, spawn contract, routing table.
 
 ### Issue tracker
 
-Issues live in GitHub Issues (`kadragon/portfolio-manager`). See `docs/agents/issue-tracker.md`.
+Task queue items live in GitHub Issues (`kadragon/portfolio-manager`) labeled `task-queue`.
+See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
