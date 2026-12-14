@@ -136,10 +136,11 @@ func tossAccountSeq(ctx context.Context, c *container.Container, name string) (s
 	if err != nil {
 		return "", err
 	}
-	if acct.TossAccountSeq == nil {
-		return "", fmt.Errorf("account %q is not linked to a Toss accountSeq", acct.Name)
+	seq, err := acct.TossAccountSeqString()
+	if err != nil {
+		return "", fmt.Errorf("toss account: %w", err)
 	}
-	return strconv.FormatInt(*acct.TossAccountSeq, 10), nil
+	return seq, nil
 }
 
 // splitSymbols splits a comma-separated flag value into a trimmed,

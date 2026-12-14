@@ -259,10 +259,10 @@ func TestResolveTossAccountNameCase(t *testing.T) {
 		}
 	}
 	for query, want := range map[string]string{
-		" isa ": `account "ISA" is not linked to a Toss accountSeq`,
+		" isa ": `toss account: account "ISA" is not linked to a Toss accountSeq`,
 		"sa":    `ambiguous account name "sa" matches multiple accounts: ISA, ISA-2`,
 	} {
-		if _, err := resolveTossAccount(ctx, c, query); err == nil || err.Error() != want {
+		if _, err := resolveTossAccountSeq(ctx, c, query); err == nil || err.Error() != want {
 			t.Errorf("%q: got %v, want %s", query, err, want)
 		}
 	}

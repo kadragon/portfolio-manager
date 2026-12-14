@@ -4,30 +4,11 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"strings"
 
 	"github.com/kadragon/portfolio-manager/internal/container"
+	"github.com/kadragon/portfolio-manager/internal/models"
 	"github.com/kadragon/portfolio-manager/internal/services"
 )
-
-// normalizeKisAccountNo extracts the 8-digit CANO and 2-digit account-product
-// code from a KIS account number string (e.g. "12345678-01" or "1234567801").
-// Duplicated from internal/services.normalizeKisAccountNo (unexported there),
-// matching this codebase's existing convention of small local re-derivations
-// (see that function's own doc comment, and container.go's loadKISAccount).
-func normalizeKisAccountNo(s string) (cano, acntPrdtCd string, err error) {
-	var digits strings.Builder
-	for _, ch := range s {
-		if ch >= '0' && ch <= '9' {
-			digits.WriteRune(ch)
-		}
-	}
-	d := digits.String()
-	if len(d) != 10 {
-		return "", "", fmt.Errorf("invalid KIS account number format (need 8+2 digits): %q", s)
-	}
-	return d[:8], d[8:], nil
-}
 
 // runSync syncs one account's holdings/cash from its linked broker (KIS or
 // Toss, chosen by which link the account has), mirroring
@@ -45,35 +26,38 @@ func runSync(ctx context.Context, c *container.Container, args []string) error {
 		return err
 	}
 
-	switch {
-	case acct.TossAccountSeq != nil:
+	switch acct.Broker() {
+	case models.BrokerToss:
 		if c.TossAccountSync == nil {
 			return fmt.Errorf("toss sync service not configured (.env TOSS_CLIENT_ID/TOSS_CLIENT_SECRET)")
 		}
-		accountSeq := fmt.Sprintf("%d", *acct.TossAccountSeq)
+		accountSeq, err := acct.TossAccountSeqString()
+		if err != nil {
+			return fmt.Errorf("sync: %w", err)
+		}
 		result, err := c.TossAccountSync.SyncAccount(ctx, acct, accountSeq, "", *confirmEmpty)
 		if err != nil {
 			return syncErr(err)
 		}
 		return printJSON(result)
 
-	case acct.KisAccountNo != nil && strings.TrimSpace(*acct.KisAccountNo) != "":
+	case models.BrokerKIS:
 		syncSvc := c.SyncServiceForKeyID(acct.KisAPIKeyID)
 		if syncSvc == nil {
 			return fmt.Errorf("KIS sync service not configured (.env KIS_CANO/KIS_ACNT_PRDT_CD)")
 		}
-		cano, acntPrdtCd, err := normalizeKisAccountNo(*acct.KisAccountNo)
+		link, err := acct.KISLink()
 		if err != nil {
-			return err
+			return fmt.Errorf("sync: %w", err)
 		}
-		result, err := syncSvc.SyncAccount(ctx, acct, cano, acntPrdtCd, *confirmEmpty)
+		result, err := syncSvc.SyncAccount(ctx, acct, link.CANO, link.AcntPrdtCd, *confirmEmpty)
 		if err != nil {
 			return syncErr(err)
 		}
 		return printJSON(result)
 
 	default:
-		return fmt.Errorf("account %q has no KIS account number or Toss accountSeq linked", acct.Name)
+		return fmt.Errorf("sync: %w", acct.NotLinkedError())
 	}
 }
 

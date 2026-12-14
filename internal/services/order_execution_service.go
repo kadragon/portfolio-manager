@@ -3,7 +3,6 @@ package services
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/kadragon/portfolio-manager/internal/models"
@@ -128,30 +127,33 @@ func (s *OrderExecutionService) PlaceOrder(
 	var raw map[string]any
 	var placeErr error
 
-	switch {
-	case account.TossAccountSeq != nil:
+	switch account.Broker() {
+	case models.BrokerToss:
 		if s.toss == nil {
 			return models.OrderExecutionRecord{}, fmt.Errorf("account %q is Toss-linked but no Toss client is configured", account.Name)
 		}
-		seq := strconv.FormatInt(*account.TossAccountSeq, 10)
+		seq, serr := account.TossAccountSeqString()
+		if serr != nil {
+			return models.OrderExecutionRecord{}, serr
+		}
 		raw, placeErr = s.toss.PlaceOrder(ctx, seq, models.OrderIntent{
 			Ticker: ticker, Side: side, Quantity: quantity, Currency: currency,
 			AccountID: account.ID, AccountName: account.Name, LimitPrice: price,
 		})
 
-	case account.KisAccountNo != nil && strings.TrimSpace(*account.KisAccountNo) != "":
-		cano, acntPrdtCd, nerr := normalizeKisAccountNo(*account.KisAccountNo)
-		if nerr != nil {
-			return models.OrderExecutionRecord{}, fmt.Errorf("account %q: %w", account.Name, nerr)
+	case models.BrokerKIS:
+		link, lerr := account.KISLink()
+		if lerr != nil {
+			return models.OrderExecutionRecord{}, lerr
 		}
-		client, ferr := s.kisFactory(account.KisAPIKeyID, cano, acntPrdtCd)
+		client, ferr := s.kisFactory(link.KeyID, link.CANO, link.AcntPrdtCd)
 		if ferr != nil {
 			return models.OrderExecutionRecord{}, ferr
 		}
 		raw, placeErr = client.PlaceOrder(ctx, ticker, side, quantity, exchange, price)
 
 	default:
-		return models.OrderExecutionRecord{}, fmt.Errorf("account %q is not linked to KIS or Toss", account.Name)
+		return models.OrderExecutionRecord{}, account.NotLinkedError()
 	}
 
 	status, message := classifyOrderResult(raw, placeErr)
@@ -211,23 +213,4 @@ func classifyOrderResult(raw map[string]any, err error) (status, message string)
 		return "failed", msg
 	}
 	return "success", ""
-}
-
-// normalizeKisAccountNo extracts the 8-digit CANO and 2-digit account-product
-// code from a KIS account number string (e.g. "12345678-01" or "1234567801").
-// Duplicated in cmd/pm (unexported here and there) rather than shared,
-// matching this codebase's existing convention of small local re-derivations
-// (see container.go's loadKISAccount).
-func normalizeKisAccountNo(s string) (cano, acntPrdtCd string, err error) {
-	var digits strings.Builder
-	for _, ch := range s {
-		if ch >= '0' && ch <= '9' {
-			digits.WriteRune(ch)
-		}
-	}
-	d := digits.String()
-	if len(d) != 10 {
-		return "", "", fmt.Errorf("invalid KIS account number format (need 8+2 digits): %q", s)
-	}
-	return d[:8], d[8:], nil
 }

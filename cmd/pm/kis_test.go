@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"strings"
 	"testing"
 
@@ -49,10 +48,9 @@ func TestRunKisOrderCashRequiresConfiguredKIS(t *testing.T) {
 		t.Fatalf("Create: %v", err)
 	}
 	// Link a KIS account number, but NewWithQueries wires no KIS auth.
-	if _, err := c.Accounts.Update(ctx, acct.ID, acct.Name, acct.CashBalance,
-		acct.CashBalanceKRW, acct.CashBalanceUSD,
-		sql.NullString{String: "12345678-01", Valid: true},
-		sql.NullInt64{}, sql.NullString{}, sql.NullInt64{}); err != nil {
+	kisNo := "12345678-01"
+	acct.KisAccountNo = &kisNo
+	if _, err := c.Accounts.Update(ctx, acct); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
 

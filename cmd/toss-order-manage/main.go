@@ -129,11 +129,10 @@ func main() {
 	fmt.Fprintf(os.Stderr, "Toss base URL=%q — this places a LIVE order-management action against real money\n", c.TossClient.BaseURL)
 
 	ctx := context.Background()
-	acct, err := resolveTossAccount(ctx, c, *account)
+	accountSeq, err := resolveTossAccountSeq(ctx, c, *account)
 	if err != nil {
 		log.Fatalf("resolve account: %v", err)
 	}
-	accountSeq := fmt.Sprintf("%d", *acct.TossAccountSeq)
 	if *action == "create-amount" || *action == "create-fractional-sell" {
 		stocks, err := c.TossClient.GetStocks(ctx, []string{amountReq.Symbol})
 		if err != nil {
@@ -524,28 +523,25 @@ func isOrderType(s string) bool {
 	}
 }
 
-func resolveTossAccount(ctx context.Context, c *container.Container, name string) (models.Account, error) {
+func resolveTossAccountSeq(ctx context.Context, c *container.Container, name string) (string, error) {
 	name = strings.TrimSpace(name)
 	accounts, err := c.Accounts.ListAll(ctx)
 	if err != nil {
-		return models.Account{}, fmt.Errorf("list accounts: %w", err)
+		return "", fmt.Errorf("list accounts: %w", err)
 	}
 
 	account, ambiguous := models.MatchAccountName(accounts, name, strings.EqualFold)
 	if len(ambiguous) > 0 {
-		return models.Account{}, fmt.Errorf("ambiguous account name %q matches multiple accounts: %s", name, strings.Join(ambiguous, ", "))
+		return "", fmt.Errorf("ambiguous account name %q matches multiple accounts: %s", name, strings.Join(ambiguous, ", "))
 	}
 	if account == nil {
-		return models.Account{}, fmt.Errorf("no account matches %q", name)
+		return "", fmt.Errorf("no account matches %q", name)
 	}
-	return validateTossLinked(*account)
-}
-
-func validateTossLinked(a models.Account) (models.Account, error) {
-	if a.TossAccountSeq == nil {
-		return models.Account{}, fmt.Errorf("account %q is not linked to a Toss accountSeq", a.Name)
+	seq, err := account.TossAccountSeqString()
+	if err != nil {
+		return "", fmt.Errorf("toss account: %w", err)
 	}
-	return a, nil
+	return seq, nil
 }
 
 func printDryRun(action, account, accountSeq string, fields map[string]any) {
