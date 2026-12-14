@@ -110,19 +110,18 @@ func doPost(ctx context.Context, client *http.Client, url string, payload any, h
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, 0, orderPostError(err)
+		var opErr *net.OpError
+		if errors.As(err, &opErr) && opErr.Op == "dial" {
+			return nil, 0, err
+		}
+		return nil, 0, fmt.Errorf("%w: %w", models.ErrOrderOutcomeUnknown, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(resp.Body)
-	return body, resp.StatusCode, orderPostError(err)
-}
-
-func orderPostError(err error) error {
-	var netErr net.Error
-	if errors.As(err, &netErr) && netErr.Timeout() {
-		return fmt.Errorf("%w: %w", models.ErrOrderSubmissionTimeout, err)
+	if err != nil {
+		return nil, resp.StatusCode, fmt.Errorf("%w: %w", models.ErrOrderOutcomeUnknown, err)
 	}
-	return err
+	return body, resp.StatusCode, nil
 }
 
 // GetWithRetryFull is like GetWithRetry but also returns the response headers.

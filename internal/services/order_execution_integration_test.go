@@ -20,6 +20,15 @@ func (f orderRoundTripper) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 func TestOrderExecutionService_PlaceOrder_KISTimeoutAfterSubmission(t *testing.T) {
+	assertKISUnconfirmedSubmission(t, context.DeadlineExceeded)
+}
+
+func TestOrderExecutionService_PlaceOrder_KISConnectionLostAfterSubmission(t *testing.T) {
+	assertKISUnconfirmedSubmission(t, io.ErrUnexpectedEOF)
+}
+
+func assertKISUnconfirmedSubmission(t *testing.T, transportErr error) {
+	t.Helper()
 	ctx := context.Background()
 	c := newPortfolioContainer(t)
 	account, err := c.Accounts.Create(ctx, "ISA", numeric.Zero)
@@ -44,7 +53,7 @@ func TestOrderExecutionService_PlaceOrder_KISTimeoutAfterSubmission(t *testing.T
 				t.Fatalf("unexpected order request: %s %s, %v", r.Method, body, err)
 			}
 			submissions++
-			return nil, context.DeadlineExceeded
+			return nil, transportErr
 		})},
 		BaseURL: "https://kis.example",
 		Env:     "demo",

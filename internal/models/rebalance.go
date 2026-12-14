@@ -38,8 +38,8 @@ type OrderIntent struct {
 	LimitPrice string
 }
 
-// ErrOrderSubmissionTimeout indicates the order POST timed out and its outcome is unknown.
-var ErrOrderSubmissionTimeout = errors.New("order submission timed out")
+// ErrOrderOutcomeUnknown indicates the broker may have received the order.
+var ErrOrderOutcomeUnknown = errors.New("order submission outcome unknown")
 
 // OrderExecutionRecord is the persisted form of a KIS order execution.
 type OrderExecutionRecord struct {

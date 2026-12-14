@@ -460,3 +460,19 @@ func TestOrderExecutionService_PlaceOrder_AccountUUID(t *testing.T) {
 		t.Fatalf("order routed to seq %q and account %s", client.calledSeq, client.calledIntent.AccountID)
 	}
 }
+
+func TestOrderExecutionService_PlaceOrder_RejectsUUIDNameCollision(t *testing.T) {
+	idMatch := tossAccount("TOSS", 123)
+	nameMatch := tossAccount(idMatch.ID.String(), 456)
+	accounts := &fakeAccountLister{accounts: []models.Account{idMatch, nameMatch}}
+	client := &fakeTossOrderClient{}
+	svc := NewOrderExecutionService(accounts, &fakeExecutionRecorder{}, nil, client)
+
+	_, err := svc.PlaceOrder(context.Background(), nameMatch.Name, "QQQ", "buy", 1, "", "USD", "")
+	if err == nil || !strings.Contains(err.Error(), "ambiguous") || client.calledSeq != "" {
+		t.Fatalf("expected ambiguity without placing an order, got seq %q and error %v", client.calledSeq, err)
+	}
+	if _, err := svc.PlaceOrder(context.Background(), idMatch.ID.Hex(), "QQQ", "buy", 1, "", "USD", ""); err != nil || client.calledSeq != "123" {
+		t.Fatalf("expected explicit selection via hex UUID, got seq %q and error %v", client.calledSeq, err)
+	}
+}

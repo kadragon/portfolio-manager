@@ -234,7 +234,8 @@ Toss buys wait on their own settlement/FX and `kis order-cash` doesn't apply.
    since a single wrong line (wrong side, wrong quantity) is real money and each is independent.
 4. Only on explicit yes, rerun the identical command with `-yes` added. Parse the JSON on
    stdout (an `OrderExecutionRecord`: `Status` is `"success"`, `"failed"`, or `"unconfirmed"` — a KIS
-   order POST timed out or its reply lacked a readable result code, so the broker may have accepted it.
+   transport error such as a timeout interrupted order submission, or the reply lacked a readable
+   result code, so the broker may have accepted the order.
    `Message` describes any failure or unknown outcome. The command records the result in
    `order_executions` and reports a warning if the audit write fails).
 5. Report the result immediately (don't batch reporting until the end — if order 3 of 7 fails,

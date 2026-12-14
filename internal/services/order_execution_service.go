@@ -186,7 +186,7 @@ func (s *OrderExecutionService) PlaceOrder(
 	return record, nil
 }
 
-// findAccount resolves a UUID, then looks for a full or unique substring name match.
+// findAccount rejects ambiguous UUID and name matches.
 func (s *OrderExecutionService) findAccount(ctx context.Context, name string) (models.Account, error) {
 	accounts, err := s.accounts.ListAll(ctx)
 	if err != nil {
@@ -208,11 +208,11 @@ func (s *OrderExecutionService) findAccount(ctx context.Context, name string) (m
 }
 
 // classifyOrderResult converts broker responses to audit statuses. A KIS order
-// POST timeout or a reply without a readable result code leaves the outcome
-// unknown. Toss's client already checks for an order ID.
+// transport failure after possible submission or a reply without a readable
+// result code leaves the outcome unknown. Toss's client checks for an order ID.
 func classifyOrderResult(broker models.Broker, raw map[string]any, err error) (status, message string) {
 	if err != nil {
-		if broker == models.BrokerKIS && errors.Is(err, models.ErrOrderSubmissionTimeout) {
+		if broker == models.BrokerKIS && errors.Is(err, models.ErrOrderOutcomeUnknown) {
 			return "unconfirmed", fmt.Sprintf("%v; check KIS order history before retrying", err)
 		}
 		return "failed", err.Error()
