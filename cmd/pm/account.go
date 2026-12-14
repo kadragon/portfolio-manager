@@ -172,8 +172,6 @@ func accountUpdate(ctx context.Context, c *container.Container, args []string) e
 		usd := numeric.Zero
 		next.CashBalance, next.CashBalanceKRW, next.CashBalanceUSD = d, &d, &usd
 	}
-	// Apply kis-account-no before kis-api-key-id: clearing the number also
-	// clears the key id, and an explicit -kis-api-key-id in the same call wins.
 	if seen["kis-account-no"] {
 		if trimmed := strings.TrimSpace(*kisAccountNo); trimmed == "" || strings.EqualFold(trimmed, "/clear") {
 			next.ClearKISAccountNo()
