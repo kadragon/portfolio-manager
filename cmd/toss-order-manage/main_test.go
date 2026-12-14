@@ -253,16 +253,17 @@ func TestResolveTossAccountNameCase(t *testing.T) {
 	t.Cleanup(func() { _ = conn.Close() })
 	c := container.NewWithQueries(conn, queries)
 	ctx := context.Background()
-	for _, name := range []string{"ISA", "ISA-2"} {
+	for _, name := range []string{"ISA", "ISA-2", "Pension", "pension"} {
 		if _, err := c.Accounts.Create(ctx, name, numeric.Zero); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for query, want := range map[string]string{
-		" isa ": `account "ISA" is not linked to a Toss accountSeq`,
-		"sa":    `ambiguous account name "sa" matches multiple accounts: ISA, ISA-2`,
+		" isa ":   `toss account: account "ISA" is not linked to a Toss accountSeq`,
+		"sa":      `ambiguous account name "sa" matches multiple accounts: ISA, ISA-2`,
+		"PENSION": `ambiguous account name "PENSION" matches multiple accounts: Pension, pension`,
 	} {
-		if _, err := resolveTossAccount(ctx, c, query); err == nil || err.Error() != want {
+		if _, err := resolveTossAccountSeq(ctx, c, query); err == nil || err.Error() != want {
 			t.Errorf("%q: got %v, want %s", query, err, want)
 		}
 	}

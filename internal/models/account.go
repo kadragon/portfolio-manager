@@ -1,6 +1,8 @@
 package models
 
 import (
+	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -42,14 +44,119 @@ type Account struct {
 	TossAccountSeq *int64
 }
 
-// MatchAccountName prefers the first full match, then a unique case-insensitive
-// substring. An ambiguous query returns candidate names in input order.
+// Broker names which broker an account is linked to.
+type Broker int
+
+const (
+	BrokerNone Broker = iota
+	BrokerToss
+	BrokerKIS
+)
+
+// KISLink is a parsed KIS account binding: the 8-digit CANO, the 2-digit
+// account-product code, and the API key set that services it (nil = key 1).
+type KISLink struct {
+	CANO       string
+	AcntPrdtCd string
+	KeyID      *int64
+}
+
+// Broker reports the account's linked broker. Toss wins when both links are
+// set; a blank KIS account number counts as unlinked.
+func (a Account) Broker() Broker {
+	switch {
+	case a.TossAccountSeq != nil:
+		return BrokerToss
+	case a.KisAccountNo != nil && strings.TrimSpace(*a.KisAccountNo) != "":
+		return BrokerKIS
+	default:
+		return BrokerNone
+	}
+}
+
+// TossAccountSeqString returns the Toss accountSeq as the string the Toss API
+// takes, or an error when the account is not Toss-linked.
+func (a Account) TossAccountSeqString() (string, error) {
+	if a.TossAccountSeq == nil {
+		return "", fmt.Errorf("account %q is not linked to a Toss accountSeq", a.Name)
+	}
+	return strconv.FormatInt(*a.TossAccountSeq, 10), nil
+}
+
+// KISLink parses the account's KIS binding, or errors when no KIS account
+// number is linked or it is not 8+2 digits. It ignores any Toss link; use
+// Broker to pick between the two.
+func (a Account) KISLink() (KISLink, error) {
+	if a.KisAccountNo == nil || strings.TrimSpace(*a.KisAccountNo) == "" {
+		return KISLink{}, fmt.Errorf("account %q has no KIS account number linked", a.Name)
+	}
+	cano, prdt, err := ParseKISAccountNo(*a.KisAccountNo)
+	if err != nil {
+		return KISLink{}, fmt.Errorf("account %q: %w", a.Name, err)
+	}
+	return KISLink{CANO: cano, AcntPrdtCd: prdt, KeyID: a.KisAPIKeyID}, nil
+}
+
+// NotLinkedError is the error for an account with neither broker link.
+func (a Account) NotLinkedError() error {
+	return fmt.Errorf("account %q is not linked to KIS or Toss", a.Name)
+}
+
+// ClearKISAccountNo unlinks KIS. The API key id only selects which key set
+// services the KIS number, so it is cleared with it; a caller that sets a key
+// id explicitly does so after this call.
+func (a *Account) ClearKISAccountNo() {
+	a.KisAccountNo = nil
+	a.KisAPIKeyID = nil
+}
+
+// ParseKISAccountNo extracts the 8-digit CANO and 2-digit account-product
+// code from a KIS account number such as "12345678-01" or "1234567801".
+func ParseKISAccountNo(s string) (cano, acntPrdtCd string, err error) {
+	var digits strings.Builder
+	for _, ch := range s {
+		if ch >= '0' && ch <= '9' {
+			digits.WriteRune(ch)
+		}
+	}
+	d := digits.String()
+	if len(d) != 10 {
+		return "", "", fmt.Errorf("invalid KIS account number format (need 8+2 digits): %q", s)
+	}
+	return d[:8], d[8:], nil
+}
+
+// MatchAccountName prefers a unique full match, then a unique case-insensitive
+// substring. Account names are not unique, so several full matches (e.g. "ISA"
+// and "isa" under strings.EqualFold) are ambiguous rather than first-wins,
+// unless exactly one of them is a case-exact match. An ambiguous query returns
+// candidate names in input order.
 func MatchAccountName(accounts []Account, name string, equal func(string, string) bool) (match *Account, ambiguous []string) {
 	for i := range accounts {
 		if equal(accounts[i].Name, name) {
-			return &accounts[i], nil
+			match = &accounts[i]
+			ambiguous = append(ambiguous, accounts[i].Name)
 		}
 	}
+	if len(ambiguous) > 1 {
+		var exact *Account
+		for i := range accounts {
+			if accounts[i].Name == name {
+				if exact != nil {
+					return nil, ambiguous
+				}
+				exact = &accounts[i]
+			}
+		}
+		if exact != nil {
+			return exact, nil
+		}
+		return nil, ambiguous
+	}
+	if match != nil {
+		return match, nil
+	}
+	ambiguous = nil
 	lower := strings.ToLower(name)
 	for i := range accounts {
 		a := &accounts[i]

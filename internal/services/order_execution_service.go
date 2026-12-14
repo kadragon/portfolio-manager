@@ -3,7 +3,6 @@ package services
 import (
 	"context"
 	"fmt"
-	"strconv"
 	"strings"
 
 	"github.com/kadragon/portfolio-manager/internal/models"
@@ -85,7 +84,8 @@ func NewOrderExecutionService(
 // and always persists an OrderExecutionRecord — even on failure — so the
 // attempt is auditable. The returned error is non-nil only for problems that
 // prevented an order attempt (unknown account, no broker link, bad input);
-// a broker-side rejection is reported via record.Status == "failed" instead.
+// a broker-side rejection is reported via record.Status == "failed" (or
+// "unconfirmed" for a KIS reply with no readable result code) instead.
 func (s *OrderExecutionService) PlaceOrder(
 	ctx context.Context,
 	accountName, ticker, side string,
@@ -128,33 +128,36 @@ func (s *OrderExecutionService) PlaceOrder(
 	var raw map[string]any
 	var placeErr error
 
-	switch {
-	case account.TossAccountSeq != nil:
+	switch account.Broker() {
+	case models.BrokerToss:
 		if s.toss == nil {
 			return models.OrderExecutionRecord{}, fmt.Errorf("account %q is Toss-linked but no Toss client is configured", account.Name)
 		}
-		seq := strconv.FormatInt(*account.TossAccountSeq, 10)
+		seq, serr := account.TossAccountSeqString()
+		if serr != nil {
+			return models.OrderExecutionRecord{}, serr
+		}
 		raw, placeErr = s.toss.PlaceOrder(ctx, seq, models.OrderIntent{
 			Ticker: ticker, Side: side, Quantity: quantity, Currency: currency,
 			AccountID: account.ID, AccountName: account.Name, LimitPrice: price,
 		})
 
-	case account.KisAccountNo != nil && strings.TrimSpace(*account.KisAccountNo) != "":
-		cano, acntPrdtCd, nerr := normalizeKisAccountNo(*account.KisAccountNo)
-		if nerr != nil {
-			return models.OrderExecutionRecord{}, fmt.Errorf("account %q: %w", account.Name, nerr)
+	case models.BrokerKIS:
+		link, lerr := account.KISLink()
+		if lerr != nil {
+			return models.OrderExecutionRecord{}, lerr
 		}
-		client, ferr := s.kisFactory(account.KisAPIKeyID, cano, acntPrdtCd)
+		client, ferr := s.kisFactory(link.KeyID, link.CANO, link.AcntPrdtCd)
 		if ferr != nil {
 			return models.OrderExecutionRecord{}, ferr
 		}
 		raw, placeErr = client.PlaceOrder(ctx, ticker, side, quantity, exchange, price)
 
 	default:
-		return models.OrderExecutionRecord{}, fmt.Errorf("account %q is not linked to KIS or Toss", account.Name)
+		return models.OrderExecutionRecord{}, account.NotLinkedError()
 	}
 
-	status, message := classifyOrderResult(raw, placeErr)
+	status, message := classifyOrderResult(account.Broker(), raw, placeErr)
 	record, cerr := s.executions.Create(ctx, ticker, side, quantity, currency, status, message, exchange, orderType, priceDec, raw)
 	if cerr != nil {
 		// The order attempt itself (status/message) already happened and must not
@@ -199,35 +202,29 @@ func (s *OrderExecutionService) findAccount(ctx context.Context, name string) (m
 }
 
 // classifyOrderResult reports the outcome of an order attempt as a persistable
-// status. A transport/client error is "failed". Otherwise KIS's rt_cd ("0" =
-// success) determines the outcome; Toss's client already errors on a missing
-// orderId, so any non-error Toss response is a success.
-func classifyOrderResult(raw map[string]any, err error) (status, message string) {
+// status. A transport/client error is "failed". On KIS, only the string rt_cd
+// "0" is a success: the client accepts any decodable HTTP 200, so a missing or
+// non-string rt_cd is "unconfirmed" — the broker may still have accepted the
+// order, so it must not be retried like a rejection before the account is
+// synced (the raw response is persisted alongside). Toss's client already errors on a
+// missing orderId, so any non-error Toss response is a success.
+func classifyOrderResult(broker models.Broker, raw map[string]any, err error) (status, message string) {
 	if err != nil {
 		return "failed", err.Error()
 	}
-	if rtCode, ok := raw["rt_cd"].(string); ok && rtCode != "0" {
+	if broker != models.BrokerKIS {
+		return "success", ""
+	}
+	rtCode, ok := raw["rt_cd"].(string)
+	if !ok {
+		return "unconfirmed", "KIS order response has no string rt_cd; sync the account before retrying"
+	}
+	if rtCode != "0" {
 		msg, _ := raw["msg1"].(string)
+		if msg == "" {
+			msg = "KIS order rejected: rt_cd=" + rtCode
+		}
 		return "failed", msg
 	}
 	return "success", ""
-}
-
-// normalizeKisAccountNo extracts the 8-digit CANO and 2-digit account-product
-// code from a KIS account number string (e.g. "12345678-01" or "1234567801").
-// Duplicated in cmd/pm (unexported here and there) rather than shared,
-// matching this codebase's existing convention of small local re-derivations
-// (see container.go's loadKISAccount).
-func normalizeKisAccountNo(s string) (cano, acntPrdtCd string, err error) {
-	var digits strings.Builder
-	for _, ch := range s {
-		if ch >= '0' && ch <= '9' {
-			digits.WriteRune(ch)
-		}
-	}
-	d := digits.String()
-	if len(d) != 10 {
-		return "", "", fmt.Errorf("invalid KIS account number format (need 8+2 digits): %q", s)
-	}
-	return d[:8], d[8:], nil
 }

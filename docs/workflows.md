@@ -8,7 +8,7 @@ Expand a short prompt into a full implementation spec.
 
 1. Write `docs/design/{feature}.md`: user stories, tech design, phased feature list. **No granular implementation details** — errors cascade downstream.
 2. Review with user. Do not proceed until approved.
-3. Create GitHub issues labeled `task-queue` from the approved spec.
+3. File GitHub issues labeled `task-queue` from the approved spec.
 
 Skip for trivial changes.
 
@@ -33,13 +33,13 @@ Pre-commit hooks run pyright, ruff, bandit, and pytest automatically. All must p
 
 ## `draft` — Documentation
 
-Write or update `docs/`. Ground every claim in current code. Do not modify production code. If the doc reveals a missing constraint, add a GitHub issue labeled `task-queue`.
+Write or update `docs/`. Ground every claim in current code. Do not modify production code. If the doc reveals a missing constraint, add to `tasks.md`.
 
 ## `constrain` — Architectural Enforcement
 
 1. Write the structural test or lint rule **first**.
 2. Run it.
-3. If existing code violates → add a remediation issue labeled `task-queue`. Do not fix here.
+3. If existing code violates → file a GitHub issue labeled `task-queue` for remediation. Do not fix here.
 4. Update `docs/architecture.md`.
 
 ## `sweep` — Garbage Collection
@@ -47,7 +47,7 @@ Write or update `docs/`. Ground every claim in current code. Do not modify produ
 Run between features or on a schedule.
 
 - Scan for stale comments, unused imports, outdated docs.
-- Create GitHub issues labeled `task-queue` for findings tagged as `[doc]` / `[constraint]` / `[debt]` / `[harness]`.
+- Record findings in `tasks.md` tagged as `[doc]` / `[constraint]` / `[debt]` / `[harness]`.
 - Fix trivials inline.
 - Harness simplification check: "Is this component still compensating for a real model limitation? Can it be removed?"
 
@@ -61,9 +61,9 @@ State the question → research/prototype → report options and trade-offs → 
 
 | Primary workflow | Permitted side-effect |
 |------------------|-----------------------|
-| `code` | Add a GitHub issue labeled `task-queue` for `[doc]` or `[constraint]` findings |
+| `code` | Add `[doc]` or `[constraint]` item to `tasks.md` when discovering issues |
 | `code` | Update relevant `docs/` after implementation |
-| `draft` | Add a GitHub issue labeled `task-queue` when doc reveals missing behavior |
+| `draft` | File a GitHub issue labeled `task-queue` when doc reveals missing behavior |
 | `sweep` | Fix trivial `[doc]` items inline |
 
 Writing production code during `draft` or `sweep` is not permitted.

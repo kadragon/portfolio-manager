@@ -62,15 +62,12 @@ func kisOrderCash(ctx context.Context, c *container.Container, args []string) er
 	if err != nil {
 		return err
 	}
-	if acct.KisAccountNo == nil || strings.TrimSpace(*acct.KisAccountNo) == "" {
-		return fmt.Errorf("account %q has no KIS account number linked", acct.Name)
-	}
-	cano, acntPrdtCd, err := normalizeKisAccountNo(*acct.KisAccountNo)
+	link, err := acct.KISLink()
 	if err != nil {
-		return err
+		return fmt.Errorf("kis order-cash: %w", err)
 	}
 
-	client, err := c.BuildKISBuyableClient(acct.KisAPIKeyID)
+	client, err := c.BuildKISBuyableClient(link.KeyID)
 	if err != nil {
 		return fmt.Errorf("build kis buyable client: %w", err)
 	}
@@ -83,7 +80,7 @@ func kisOrderCash(ctx context.Context, c *container.Container, args []string) er
 	if unpr != "" {
 		ordDvsn = "00"
 	}
-	result, err := client.FetchBuyable(cano, acntPrdtCd, pdno, unpr, ordDvsn)
+	result, err := client.FetchBuyable(link.CANO, link.AcntPrdtCd, pdno, unpr, ordDvsn)
 	if err != nil {
 		return fmt.Errorf("kis order-cash: %w", err)
 	}

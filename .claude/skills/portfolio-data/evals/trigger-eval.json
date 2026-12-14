@@ -1,0 +1,19 @@
+[
+  {"query": "다시 시도 해주고, 연금저축은 50만원 추가 입금했어", "should_trigger": true},
+  {"query": "연금저축 통장에서 16주 구입했고, 남은 예수금은 9128이야", "should_trigger": true},
+  {"query": "6, 1102, 34, 553, 5, 525, 7 연금 저축에 가지고 있는 주식 숫자야", "should_trigger": true},
+  {"query": "ISA에서 KODEX 200 3주 팔았어. 예수금은 412,300원 남았어", "should_trigger": true},
+  {"query": "방금 토스 앱에서 직접 TIGER 미국S&P500 10주 샀어, 남은 현금 23만원", "should_trigger": true},
+  {"query": "IRP 예수금 지금 1,250,000원이야", "should_trigger": true},
+  {"query": "오늘 적립금 100만원 넣었음", "should_trigger": true},
+  {"query": "연금저축 보유수량 확인해보니 310970이 34주가 아니라 36주네", "should_trigger": true},
+  {"query": "지시서대로 수동으로 다 체결했어. ISA는 069500 12주, 360750 40주 됐고 예수금 8천원 남음", "should_trigger": true},
+  {"query": "리밸런싱 지시서대로 ISA 주문 넣어줘", "should_trigger": false},
+  {"query": "이번 달 적립금 200만원 들어왔는데 뭘 사야 할지 배분해줘", "should_trigger": false},
+  {"query": "토스 계좌 동기화해서 보유수량 최신으로 맞춰줘", "should_trigger": false},
+  {"query": "가격이 오래됐어, 시세 갱신해줘", "should_trigger": false},
+  {"query": "지금 비중 얼마나 틀어졌어? 밴드 벗어난 그룹 있어?", "should_trigger": false},
+  {"query": "ISA 동기화하는데 OPSQ2000 에러가 나", "should_trigger": false},
+  {"query": "장 닫혔는데 내일 아침에 KODEX 200 10주 예약 매수 걸어줘", "should_trigger": false},
+  {"query": "연금저축 계좌 해외주식 가격 조회가 0으로 나와", "should_trigger": false}
+]

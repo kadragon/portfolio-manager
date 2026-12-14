@@ -233,13 +233,16 @@ Toss buys wait on their own settlement/FX and `kis order-cash` doesn't apply.
    "다 실행해" up front does not count as per-order confirmation — still confirm each one,
    since a single wrong line (wrong side, wrong quantity) is real money and each is independent.
 4. Only on explicit yes, rerun the identical command with `-yes` added. Parse the JSON on
-   stdout (an `OrderExecutionRecord`: `Status` is `"success"` or `"failed"`, `Message` carries
+   stdout (an `OrderExecutionRecord`: `Status` is `"success"`, `"failed"`, or `"unconfirmed"` — a KIS
+   reply with no readable result code, so the broker may have accepted it; `Message` carries
    the KIS/Toss error text on failure — it's already persisted to `order_executions` either way,
    so nothing here needs re-logging by hand).
 5. Report the result immediately (don't batch reporting until the end — if order 3 of 7 fails,
    the user needs to know before deciding whether to continue). On `"failed"`, stop and ask
    whether to retry, skip this line, or abort the remaining orders — never auto-retry or
-   auto-skip silently.
+   auto-skip silently. On `"unconfirmed"`, stop the same way, but never offer a retry until a
+   broker sync (or the broker app) shows whether the order went through: a blind retry can place
+   it twice.
 
 ### 4. Close out
 

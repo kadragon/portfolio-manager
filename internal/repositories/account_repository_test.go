@@ -2,10 +2,10 @@ package repositories_test
 
 import (
 	"context"
-	"database/sql"
 	"testing"
 
 	"github.com/kadragon/portfolio-manager/internal/db"
+	"github.com/kadragon/portfolio-manager/internal/models"
 	"github.com/kadragon/portfolio-manager/internal/numeric"
 	"github.com/kadragon/portfolio-manager/internal/repositories"
 )
@@ -21,6 +21,8 @@ func newAccountRepo(t *testing.T) *repositories.AccountRepository {
 }
 
 func decimalPointer(value numeric.Decimal) *numeric.Decimal { return &value }
+func stringPointer(value string) *string                    { return &value }
+func int64Pointer(value int64) *int64                       { return &value }
 
 func TestAccountTypeRoundTrip(t *testing.T) {
 	repo := newAccountRepo(t)
@@ -34,10 +36,8 @@ func TestAccountTypeRoundTrip(t *testing.T) {
 		t.Fatalf("fresh account_type should be nil, got %v", *a.AccountType)
 	}
 
-	updated, err := repo.Update(ctx, a.ID, a.Name, a.CashBalance,
-		a.CashBalanceKRW, a.CashBalanceUSD,
-		sql.NullString{}, sql.NullInt64{},
-		sql.NullString{String: "irp", Valid: true}, sql.NullInt64{})
+	a.AccountType = stringPointer("irp")
+	updated, err := repo.Update(ctx, a)
 	if err != nil {
 		t.Fatalf("update: %v", err)
 	}
@@ -173,12 +173,12 @@ func TestAccountUpdateFull(t *testing.T) {
 	}
 
 	cash, _ := numeric.FromString("500000")
-	updated, err := repo.Update(ctx, a.ID, "B", cash,
-		decimalPointer(cash), decimalPointer(numeric.Zero),
-		sql.NullString{String: "12345678-01", Valid: true},
-		sql.NullInt64{Int64: 1, Valid: true}, sql.NullString{},
-		sql.NullInt64{Int64: 7, Valid: true},
-	)
+	updated, err := repo.Update(ctx, models.Account{
+		ID: a.ID, Name: "B", CashBalance: cash,
+		CashBalanceKRW: decimalPointer(cash), CashBalanceUSD: decimalPointer(numeric.Zero),
+		KisAccountNo: stringPointer("12345678-01"), KisAPIKeyID: int64Pointer(1),
+		TossAccountSeq: int64Pointer(7),
+	})
 	if err != nil {
 		t.Fatalf("update: %v", err)
 	}
@@ -196,11 +196,10 @@ func TestAccountUpdateFull(t *testing.T) {
 	}
 
 	// Clear KIS by setting NULL
-	cleared, err := repo.Update(ctx, a.ID, "B", cash,
-		decimalPointer(cash), decimalPointer(numeric.Zero),
-		sql.NullString{Valid: false},
-		sql.NullInt64{Valid: false}, sql.NullString{}, sql.NullInt64{},
-	)
+	cleared, err := repo.Update(ctx, models.Account{
+		ID: a.ID, Name: "B", CashBalance: cash,
+		CashBalanceKRW: decimalPointer(cash), CashBalanceUSD: decimalPointer(numeric.Zero),
+	})
 	if err != nil {
 		t.Fatalf("clear KIS: %v", err)
 	}
@@ -215,12 +214,12 @@ func TestAccountUpdateNameCashPreservesKIS(t *testing.T) {
 
 	a, _ := repo.Create(ctx, "A", numeric.Zero)
 	cash, _ := numeric.FromString("1000")
-	_, err := repo.Update(ctx, a.ID, "A", cash,
-		decimalPointer(cash), decimalPointer(numeric.Zero),
-		sql.NullString{String: "12345678-01", Valid: true},
-		sql.NullInt64{Int64: 1, Valid: true}, sql.NullString{},
-		sql.NullInt64{Int64: 3, Valid: true},
-	)
+	_, err := repo.Update(ctx, models.Account{
+		ID: a.ID, Name: "A", CashBalance: cash,
+		CashBalanceKRW: decimalPointer(cash), CashBalanceUSD: decimalPointer(numeric.Zero),
+		KisAccountNo: stringPointer("12345678-01"), KisAPIKeyID: int64Pointer(1),
+		TossAccountSeq: int64Pointer(3),
+	})
 	if err != nil {
 		t.Fatalf("set KIS: %v", err)
 	}
