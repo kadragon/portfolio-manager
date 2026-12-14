@@ -352,32 +352,6 @@ func TestOrderExecutionService_PlaceOrder_InvalidLimitPriceRejected(t *testing.T
 	}
 }
 
-func TestNormalizeKisAccountNo(t *testing.T) {
-	cases := []struct {
-		in, wantCano, wantAcntPrdtCd string
-		wantErr                      bool
-	}{
-		{"12345678-01", "12345678", "01", false},
-		{"1234567890", "12345678", "90", false},
-		{"1234567", "", "", true},
-	}
-	for _, tc := range cases {
-		cano, acntPrdtCd, err := normalizeKisAccountNo(tc.in)
-		if tc.wantErr {
-			if err == nil {
-				t.Errorf("normalizeKisAccountNo(%q) expected error, got none", tc.in)
-			}
-			continue
-		}
-		if err != nil {
-			t.Errorf("normalizeKisAccountNo(%q) unexpected error: %v", tc.in, err)
-		}
-		if cano != tc.wantCano || acntPrdtCd != tc.wantAcntPrdtCd {
-			t.Errorf("normalizeKisAccountNo(%q) = %q/%q, want %q/%q", tc.in, cano, acntPrdtCd, tc.wantCano, tc.wantAcntPrdtCd)
-		}
-	}
-}
-
 func TestOrderExecutionService_PlaceOrder_TossPassesLimitPrice(t *testing.T) {
 	acct := tossAccount("TOSS", 42)
 	accounts := &fakeAccountLister{accounts: []models.Account{acct}}

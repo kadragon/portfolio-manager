@@ -19,7 +19,7 @@ func TestRunSyncRejectsAccountWithoutBrokerLink(t *testing.T) {
 	}
 
 	err := runSync(ctx, c, []string{"-account", "manual pension"})
-	if err == nil || !strings.Contains(err.Error(), "has no KIS account number or Toss accountSeq linked") {
+	if err == nil || !strings.Contains(err.Error(), "is not linked to KIS or Toss") {
 		t.Fatalf("runSync error = %v; want missing broker link error", err)
 	}
 }

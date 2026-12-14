@@ -109,30 +109,20 @@ func (r *AccountRepository) UpdateCashBalances(
 	return toAccount(row), nil
 }
 
-// Update sets all editable fields including broker bindings and account type.
-func (r *AccountRepository) Update(
-	ctx context.Context,
-	id uuidx.UUID,
-	name string,
-	cashBalance numeric.Decimal,
-	cashBalanceKRW *numeric.Decimal,
-	cashBalanceUSD *numeric.Decimal,
-	kisAccountNo sql.NullString,
-	kisAPIKeyID sql.NullInt64,
-	accountType sql.NullString,
-	tossAccountSeq sql.NullInt64,
-) (models.Account, error) {
+// Update writes every editable field of a (name, cash, broker bindings,
+// account type); a nil pointer field is stored as NULL.
+func (r *AccountRepository) Update(ctx context.Context, a models.Account) (models.Account, error) {
 	row, err := r.q.UpdateAccount(ctx, sqlc.UpdateAccountParams{
-		Name:           name,
-		CashBalance:    cashBalance,
-		CashBalanceKrw: cashBalanceKRW,
-		CashBalanceUsd: cashBalanceUSD,
-		KisAccountNo:   kisAccountNo,
-		KisApiKeyID:    kisAPIKeyID,
-		AccountType:    accountType,
-		TossAccountSeq: tossAccountSeq,
+		Name:           a.Name,
+		CashBalance:    a.CashBalance,
+		CashBalanceKrw: a.CashBalanceKRW,
+		CashBalanceUsd: a.CashBalanceUSD,
+		KisAccountNo:   nullString(a.KisAccountNo),
+		KisApiKeyID:    nullInt64(a.KisAPIKeyID),
+		AccountType:    nullString(a.AccountType),
+		TossAccountSeq: nullInt64(a.TossAccountSeq),
 		UpdatedAt:      ktime.Now(),
-		ID:             id,
+		ID:             a.ID,
 	})
 	if err != nil {
 		return models.Account{}, err
@@ -178,4 +168,18 @@ func toAccount(row sqlc.Account) models.Account {
 		AccountType:    accountType,
 		TossAccountSeq: tossAccountSeq,
 	}
+}
+
+func nullString(s *string) sql.NullString {
+	if s == nil {
+		return sql.NullString{}
+	}
+	return sql.NullString{String: *s, Valid: true}
+}
+
+func nullInt64(v *int64) sql.NullInt64 {
+	if v == nil {
+		return sql.NullInt64{}
+	}
+	return sql.NullInt64{Int64: *v, Valid: true}
 }

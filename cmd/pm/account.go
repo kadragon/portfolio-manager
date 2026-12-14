@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"flag"
 	"fmt"
 	"strconv"
@@ -161,103 +160,67 @@ func accountUpdate(ctx context.Context, c *container.Container, args []string) e
 		return fmt.Errorf("account %s not found", *idRaw)
 	}
 
-	newName := existing.Name
+	next := *existing
 	if seen["name"] {
-		newName = *name
+		next.Name = *name
 	}
-
-	newCash := existing.CashBalance
-	newCashKRW := existing.CashBalanceKRW
-	newCashUSD := existing.CashBalanceUSD
 	if seen["cash"] {
 		d, err := numeric.FromString(*cash)
 		if err != nil {
 			return fmt.Errorf("invalid -cash: %w", err)
 		}
-		newCash = d
-		newCashKRW = &d
 		usd := numeric.Zero
-		newCashUSD = &usd
-	}
-
-	kisNo := sql.NullString{}
-	if existing.KisAccountNo != nil {
-		kisNo = sql.NullString{String: *existing.KisAccountNo, Valid: true}
+		next.CashBalance, next.CashBalanceKRW, next.CashBalanceUSD = d, &d, &usd
 	}
 	if seen["kis-account-no"] {
 		if trimmed := strings.TrimSpace(*kisAccountNo); trimmed == "" || strings.EqualFold(trimmed, "/clear") {
-			kisNo = sql.NullString{}
+			next.ClearKISAccountNo()
 		} else {
-			kisNo = sql.NullString{String: trimmed, Valid: true}
+			next.KisAccountNo = &trimmed
 		}
-	}
-
-	kisKey := sql.NullInt64{}
-	if existing.KisAPIKeyID != nil {
-		kisKey = sql.NullInt64{Int64: *existing.KisAPIKeyID, Valid: true}
 	}
 	if seen["kis-api-key-id"] {
 		parsed, err := parseNullableInt64Flag("-kis-api-key-id", *kisAPIKeyID)
 		if err != nil {
 			return err
 		}
-		kisKey = parsed
-	}
-	// kis_api_key_id selects which KIS API key set services the account's KIS
-	// number (see sync.go's SyncServiceForKeyID call, reachable only when
-	// kis_account_no is set), so it is meaningless without one. When the caller
-	// clears kis-account-no without addressing kis-api-key-id, cascade the clear
-	// so no orphaned key id is left behind. An explicit -kis-api-key-id wins.
-	if seen["kis-account-no"] && !kisNo.Valid && !seen["kis-api-key-id"] {
-		kisKey = sql.NullInt64{}
-	}
-
-	acctType := sql.NullString{}
-	if existing.AccountType != nil {
-		acctType = sql.NullString{String: *existing.AccountType, Valid: true}
+		next.KisAPIKeyID = parsed
 	}
 	if seen["account-type"] {
 		if strings.EqualFold(strings.TrimSpace(*accountType), "/clear") {
-			acctType = sql.NullString{}
+			next.AccountType = nil
 		} else if !models.ValidAccountType(*accountType) {
 			return fmt.Errorf("invalid -account-type %q", *accountType)
 		} else {
-			acctType = sql.NullString{String: *accountType, Valid: true}
+			v := *accountType
+			next.AccountType = &v
 		}
-	}
-
-	tossAccountSeq := sql.NullInt64{}
-	if existing.TossAccountSeq != nil {
-		tossAccountSeq = sql.NullInt64{Int64: *existing.TossAccountSeq, Valid: true}
 	}
 	if seen["toss-account-seq"] {
 		parsed, err := parseNullableInt64Flag("-toss-account-seq", *tossSeq)
 		if err != nil {
 			return err
 		}
-		tossAccountSeq = parsed
+		next.TossAccountSeq = parsed
 	}
 
-	updated, err := c.Accounts.Update(
-		ctx, id, newName, newCash, newCashKRW, newCashUSD,
-		kisNo, kisKey, acctType, tossAccountSeq,
-	)
+	updated, err := c.Accounts.Update(ctx, next)
 	if err != nil {
 		return fmt.Errorf("update account: %w", err)
 	}
 	return printJSON(toAccountOutput(updated))
 }
 
-func parseNullableInt64Flag(name, raw string) (sql.NullInt64, error) {
+func parseNullableInt64Flag(name, raw string) (*int64, error) {
 	trimmed := strings.TrimSpace(raw)
 	if trimmed == "" || strings.EqualFold(trimmed, "/clear") {
-		return sql.NullInt64{}, nil
+		return nil, nil
 	}
 	value, err := strconv.ParseInt(trimmed, 10, 64)
 	if err != nil {
-		return sql.NullInt64{}, fmt.Errorf("invalid %s: %w", name, err)
+		return nil, fmt.Errorf("invalid %s: %w", name, err)
 	}
-	return sql.NullInt64{Int64: value, Valid: true}, nil
+	return &value, nil
 }
 
 func accountDelete(ctx context.Context, c *container.Container, args []string) error {
