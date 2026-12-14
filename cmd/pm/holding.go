@@ -83,8 +83,8 @@ func holdingList(ctx context.Context, c *container.Container, args []string) err
 	if err != nil {
 		return err
 	}
-	if t := strings.TrimSpace(strings.ToUpper(*ticker)); t != "" {
-		output = slices.DeleteFunc(output, func(h holdingOutput) bool { return h.Ticker != t })
+	if t := strings.TrimSpace(*ticker); t != "" {
+		output = slices.DeleteFunc(output, func(h holdingOutput) bool { return !strings.EqualFold(h.Ticker, t) })
 	}
 	if *brief {
 		printHoldingsBrief(output, strings.TrimSpace(*account) == "")
@@ -93,9 +93,6 @@ func holdingList(ctx context.Context, c *container.Container, args []string) err
 	return printJSON(output)
 }
 
-// printHoldingsBrief prints one tab-separated line per holding, sorted by
-// ticker, so quantities can be compared against a user-provided list without
-// post-processing. withAccount appends the account name (listing all accounts).
 func printHoldingsBrief(holdings []holdingOutput, withAccount bool) {
 	slices.SortStableFunc(holdings, func(a, b holdingOutput) int {
 		return cmp.Or(cmp.Compare(a.Ticker, b.Ticker), cmp.Compare(a.AccountName, b.AccountName))

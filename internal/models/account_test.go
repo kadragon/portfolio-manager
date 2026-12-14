@@ -83,9 +83,18 @@ func TestAccountClearKISAccountNoCascadesKeyID(t *testing.T) {
 
 func TestMatchAccountNameRejectsMultipleEqualMatches(t *testing.T) {
 	accounts := []Account{{Name: "ISA"}, {Name: "isa"}, {Name: "연금저축"}}
-	match, ambiguous := MatchAccountName(accounts, "isa", strings.EqualFold)
+	match, ambiguous := MatchAccountName(accounts, "Isa", strings.EqualFold)
 	if match != nil || len(ambiguous) != 2 || ambiguous[0] != "ISA" || ambiguous[1] != "isa" {
 		t.Fatalf("got match=%v ambiguous=%v, want nil and [ISA isa]", match, ambiguous)
+	}
+	// A case-exact name among the case-insensitive matches is not ambiguous.
+	if match, ambiguous := MatchAccountName(accounts, "isa", strings.EqualFold); match == nil || match.Name != "isa" || ambiguous != nil {
+		t.Fatalf("case-exact: got match=%v ambiguous=%v, want isa", match, ambiguous)
+	}
+	// Identical names stay ambiguous.
+	dup := []Account{{Name: "ISA"}, {Name: "ISA"}}
+	if match, ambiguous := MatchAccountName(dup, "ISA", strings.EqualFold); match != nil || len(ambiguous) != 2 {
+		t.Fatalf("duplicates: got match=%v ambiguous=%v, want ambiguous", match, ambiguous)
 	}
 	exact := func(a, b string) bool { return a == b }
 	if match, ambiguous := MatchAccountName(accounts, "isa", exact); match == nil || match.Name != "isa" || ambiguous != nil {
