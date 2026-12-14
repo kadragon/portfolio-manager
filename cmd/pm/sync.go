@@ -15,13 +15,13 @@ import (
 // AccountHandler.syncAccount / syncTossAccount.
 func runSync(ctx context.Context, c *container.Container, args []string) error {
 	fs := flag.NewFlagSet("pm sync", flag.ExitOnError)
-	account := fs.String("account", "", "account name, exact or unique substring match (required)")
+	account := fs.String("account", "", "account UUID, exact name, or unique name substring (required)")
 	confirmEmpty := fs.Bool("confirm-empty", false, "allow the sync to wipe holdings when the broker snapshot is empty")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 
-	acct, err := resolveAccountByName(ctx, c, *account)
+	acct, err := resolveAccountRef(ctx, c, *account)
 	if err != nil {
 		return err
 	}

@@ -234,15 +234,17 @@ Toss buys wait on their own settlement/FX and `kis order-cash` doesn't apply.
    since a single wrong line (wrong side, wrong quantity) is real money and each is independent.
 4. Only on explicit yes, rerun the identical command with `-yes` added. Parse the JSON on
    stdout (an `OrderExecutionRecord`: `Status` is `"success"`, `"failed"`, or `"unconfirmed"` — a KIS
-   reply with no readable result code, so the broker may have accepted it; `Message` carries
-   the KIS/Toss error text on failure — it's already persisted to `order_executions` either way,
-   so nothing here needs re-logging by hand).
+   transport error such as a timeout interrupted order submission, or the reply lacked a readable
+   result code, so the broker may have accepted the order.
+   `Message` describes any failure or unknown outcome. The command records the result in
+   `order_executions` and reports a warning if the audit write fails).
 5. Report the result immediately (don't batch reporting until the end — if order 3 of 7 fails,
    the user needs to know before deciding whether to continue). On `"failed"`, stop and ask
    whether to retry, skip this line, or abort the remaining orders — never auto-retry or
    auto-skip silently. On `"unconfirmed"`, stop the same way, but never offer a retry until a
-   broker sync (or the broker app) shows whether the order went through: a blind retry can place
-   it twice.
+   check of the KIS order history confirms that the broker did not accept the order. Match the
+   account, symbol, side, quantity, and submission time in the order history. If the outcome
+   is still unclear, keep the order unconfirmed and do not retry.
 
 ### 4. Close out
 
@@ -250,11 +252,11 @@ After the TOSS/ISA orders are done (fully or partially), update the plan documen
 
 - Change its 상태 field to reflect what happened (e.g. "TOSS/ISA 실행 완료, 연금저축 수동 실행 필요"
   — never claim full execution if any account's orders are still manual-only by scope, or if
-  any order failed/was skipped).
+  any order failed, was skipped, or is still unconfirmed).
 - Leave 연금저축 (and any other out-of-scope account) exactly as the plan wrote it — this skill
   never touches that section, so don't imply it did.
-- Summarize for the user: how many orders placed successfully, how many failed (with the
-  message), how many skipped (new positions with no quantity), and which accounts still need
+- Summarize for the user: counts of successful, failed, unconfirmed, and skipped orders.
+  Include error messages, orders awaiting broker verification, and accounts that still need
   manual execution.
 
 ## Deposit-only execution mode (buys, no sell phase)

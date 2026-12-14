@@ -4,11 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/kadragon/portfolio-manager/internal/models"
 )
 
 // rateLimitMaxRetries bounds how many times a GET rejected with EGW00201 is
@@ -101,13 +105,23 @@ func doPost(ctx context.Context, client *http.Client, url string, payload any, h
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, 0, err
+	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, 0, err
+		var opErr *net.OpError
+		if errors.As(err, &opErr) && opErr.Op == "dial" {
+			return nil, 0, err
+		}
+		return nil, 0, fmt.Errorf("%w: %w", models.ErrOrderOutcomeUnknown, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	body, err := io.ReadAll(resp.Body)
-	return body, resp.StatusCode, err
+	if err != nil {
+		return nil, resp.StatusCode, fmt.Errorf("%w: %w", models.ErrOrderOutcomeUnknown, err)
+	}
+	return body, resp.StatusCode, nil
 }
 
 // GetWithRetryFull is like GetWithRetry but also returns the response headers.

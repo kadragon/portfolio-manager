@@ -57,7 +57,7 @@ func runHolding(ctx context.Context, c *container.Container, args []string) erro
 
 func holdingList(ctx context.Context, c *container.Container, args []string) error {
 	fs := flag.NewFlagSet("pm holding list", flag.ExitOnError)
-	account := fs.String("account", "", "account name; omit to list all")
+	account := fs.String("account", "", "account name or UUID; omit to list all")
 	ticker := fs.String("ticker", "", "only the holding(s) of this ticker")
 	brief := fs.Bool("brief", false, "one tab-separated line per holding (ticker, name, quantity[, account when -account is omitted]), sorted by ticker")
 	if err := parseFlags(fs, args); err != nil {
@@ -71,7 +71,7 @@ func holdingList(ctx context.Context, c *container.Container, args []string) err
 		holdings, err = c.Holdings.ListAll(ctx)
 	} else {
 		var acc models.Account
-		acc, err = resolveAccountByName(ctx, c, *account)
+		acc, err = resolveAccountRef(ctx, c, *account)
 		if err == nil {
 			holdings, err = c.Holdings.ListByAccount(ctx, acc.ID)
 		}
@@ -189,13 +189,13 @@ func enrichHoldings(ctx context.Context, c *container.Container, holdings []mode
 
 func holdingAdd(ctx context.Context, c *container.Container, args []string) error {
 	fs := flag.NewFlagSet("pm holding add", flag.ExitOnError)
-	account := fs.String("account", "", "account name (required)")
+	account := fs.String("account", "", "account name or UUID (required)")
 	stockRaw := fs.String("stock", "", "stock id (required)")
 	qtyRaw := fs.String("qty", "", "quantity (required)")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
-	acc, err := resolveAccountByName(ctx, c, *account)
+	acc, err := resolveAccountRef(ctx, c, *account)
 	if err != nil {
 		return err
 	}
@@ -220,13 +220,13 @@ func holdingAdd(ctx context.Context, c *container.Container, args []string) erro
 // a group selection) and is reported as an error.
 func holdingAddByTicker(ctx context.Context, c *container.Container, args []string) error {
 	fs := flag.NewFlagSet("pm holding add-by-ticker", flag.ExitOnError)
-	account := fs.String("account", "", "account name (required)")
+	account := fs.String("account", "", "account name or UUID (required)")
 	tickerRaw := fs.String("ticker", "", "stock ticker (required)")
 	qtyRaw := fs.String("qty", "", "quantity (required)")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
-	acc, err := resolveAccountByName(ctx, c, *account)
+	acc, err := resolveAccountRef(ctx, c, *account)
 	if err != nil {
 		return err
 	}
@@ -254,12 +254,12 @@ func holdingAddByTicker(ctx context.Context, c *container.Container, args []stri
 
 func holdingBulk(ctx context.Context, c *container.Container, args []string) error {
 	fs := flag.NewFlagSet("pm holding bulk", flag.ExitOnError)
-	account := fs.String("account", "", "account name (required)")
+	account := fs.String("account", "", "account name or UUID (required)")
 	updatesRaw := fs.String("updates", "", `comma-separated "id:qty" pairs (required)`)
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
-	acc, err := resolveAccountByName(ctx, c, *account)
+	acc, err := resolveAccountRef(ctx, c, *account)
 	if err != nil {
 		return err
 	}

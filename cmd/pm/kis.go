@@ -13,7 +13,7 @@ import (
 // runKis dispatches "pm kis <verb>" subcommands (KIS-linked accounts only).
 func runKis(ctx context.Context, c *container.Container, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: pm kis order-cash -account NAME [-ticker T -price P]")
+		return fmt.Errorf("usage: pm kis order-cash -account NAME_OR_UUID [-ticker T -price P]")
 	}
 	verb, rest := args[0], args[1:]
 	switch verb {
@@ -42,7 +42,7 @@ type buyableOutput struct {
 // max-buy quantity fields, otherwise only the cash figures are meaningful.
 func kisOrderCash(ctx context.Context, c *container.Container, args []string) error {
 	fs := flag.NewFlagSet("pm kis order-cash", flag.ExitOnError)
-	account := fs.String("account", "", "account name, exact or unique substring match (required)")
+	account := fs.String("account", "", "account UUID, exact name, or unique name substring (required)")
 	ticker := fs.String("ticker", "", "domestic ticker for max-buy quantity (optional)")
 	price := fs.String("price", "", "unit price for max-buy quantity; default market price (optional)")
 	if err := parseFlags(fs, args); err != nil {
@@ -58,7 +58,7 @@ func kisOrderCash(ctx context.Context, c *container.Container, args []string) er
 		return fmt.Errorf("-price requires -ticker (a limit price only sizes a max-buy quantity for a specific ticker)")
 	}
 
-	acct, err := resolveAccountByName(ctx, c, *account)
+	acct, err := resolveAccountRef(ctx, c, *account)
 	if err != nil {
 		return err
 	}

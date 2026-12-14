@@ -65,7 +65,7 @@ func TestAccountAdd(t *testing.T) {
 	ctx := context.Background()
 	c := newAccountContainer(t)
 
-	if err := runAccount(ctx, c, []string{"add", "-name", "ISA", "-cash", "10000"}); err != nil {
+	if err := runAccount(ctx, c, []string{"add", "-name", "  ISA\t", "-cash", "10000"}); err != nil {
 		t.Fatalf("account add: %v", err)
 	}
 	accounts, err := c.Accounts.ListAll(ctx)
@@ -83,8 +83,10 @@ func TestAccountAdd(t *testing.T) {
 func TestAccountAddMissingName(t *testing.T) {
 	ctx := context.Background()
 	c := newAccountContainer(t)
-	if err := runAccount(ctx, c, []string{"add", "-cash", "100"}); err == nil {
-		t.Fatal("expected error for missing -name")
+	for _, args := range [][]string{{"add", "-cash", "100"}, {"add", "-name", " \t"}} {
+		if err := runAccount(ctx, c, args); err == nil {
+			t.Fatalf("expected error for missing or blank -name: %v", args)
+		}
 	}
 }
 
@@ -114,7 +116,7 @@ func TestAccountUpdatePartial(t *testing.T) {
 		t.Fatalf("manual currency cash = KRW %v USD %v", updated.CashBalanceKRW, updated.CashBalanceUSD)
 	}
 
-	if err := runAccount(ctx, c, []string{"update", "-id", acc.ID.String(), "-name", "TOSS renamed"}); err != nil {
+	if err := runAccount(ctx, c, []string{"update", "-id", acc.ID.String(), "-name", "\t TOSS renamed  "}); err != nil {
 		t.Fatalf("account update -name: %v", err)
 	}
 	updated, err = c.Accounts.GetByID(ctx, acc.ID)
@@ -143,12 +145,15 @@ func TestAccountUpdateNamePreservesBrokerCashBreakdown(t *testing.T) {
 		t.Fatalf("seed broker cash: %v", err)
 	}
 
-	if err := runAccount(ctx, c, []string{"update", "-id", acc.ID.String(), "-name", "TOSS renamed"}); err != nil {
+	if err := runAccount(ctx, c, []string{"update", "-id", acc.ID.String(), "-name", "\t TOSS renamed  "}); err != nil {
 		t.Fatalf("account update -name: %v", err)
 	}
 	updated, err := c.Accounts.GetByID(ctx, acc.ID)
 	if err != nil {
 		t.Fatalf("GetByID: %v", err)
+	}
+	if updated.Name != "TOSS renamed" {
+		t.Fatalf("account name = %q, want TOSS renamed", updated.Name)
 	}
 	if updated.CashBalance.String() != "4500" || updated.CashBalanceKRW == nil ||
 		updated.CashBalanceKRW.String() != "1000" || updated.CashBalanceUSD == nil ||
@@ -342,7 +347,7 @@ func TestAccountNoArgs(t *testing.T) {
 	}
 }
 
-func TestResolveAccountByNameCase(t *testing.T) {
+func TestResolveAccountRefNameCase(t *testing.T) {
 	c := newAccountContainer(t)
 	ctx := context.Background()
 	for _, name := range []string{"ISA", "ISA-2"} {
@@ -350,12 +355,51 @@ func TestResolveAccountByNameCase(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := resolveAccountByName(ctx, c, " isa "); err == nil || err.Error() != `account name "isa" is ambiguous: matches ISA, ISA-2` {
+	if _, err := resolveAccountRef(ctx, c, " isa "); err == nil || err.Error() != `account name "isa" is ambiguous: matches ISA, ISA-2` {
 		t.Fatalf("unexpected ambiguity: %v", err)
 	}
 	for query, want := range map[string]string{" ISA ": "ISA", "sa-2": "ISA-2"} {
-		if got, err := resolveAccountByName(ctx, c, query); err != nil || got.Name != want {
+		if got, err := resolveAccountRef(ctx, c, query); err != nil || got.Name != want {
 			t.Errorf("%q: got %q, %v", query, got.Name, err)
 		}
+	}
+}
+
+func TestResolveAccountRefUUID(t *testing.T) {
+	c := newAccountContainer(t)
+	ctx := context.Background()
+	for range 2 {
+		if _, err := c.Accounts.Create(ctx, "ISA", numeric.Zero); err != nil {
+			t.Fatal(err)
+		}
+	}
+	accounts, err := c.Accounts.ListAll(ctx)
+	if err != nil || len(accounts) != 2 {
+		t.Fatalf("ListAll: %v, %v", accounts, err)
+	}
+	if _, err := resolveAccountRef(ctx, c, "ISA"); err == nil {
+		t.Fatal("expected ambiguous name")
+	}
+	for _, account := range accounts {
+		got, err := resolveAccountRef(ctx, c, " "+account.ID.String()+" ")
+		if err != nil || got.ID != account.ID {
+			t.Fatalf("resolve %s: got %s, %v", account.ID, got.ID, err)
+		}
+	}
+}
+
+func TestAccountUpdateBlankName(t *testing.T) {
+	c := newAccountContainer(t)
+	ctx := context.Background()
+	account, err := c.Accounts.Create(ctx, "ISA", numeric.Zero)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := runAccount(ctx, c, []string{"update", "-id", account.ID.String(), "-name", " \t"}); err == nil {
+		t.Fatal("expected error for blank -name")
+	}
+	current, err := c.Accounts.GetByID(ctx, account.ID)
+	if err != nil || current == nil || current.Name != "ISA" {
+		t.Fatalf("account after rejected rename: %+v, %v", current, err)
 	}
 }

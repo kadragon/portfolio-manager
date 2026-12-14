@@ -95,7 +95,7 @@ resources:
   stock            list [-group] | get -id | add -group -ticker | update -id [-ticker -exchange -name -asset-class -security-group] | move -id -group | delete -id
   deposit          list | get -id | add -amount -date [-note] | update -id [-amount -date -note] | delete -id
   holding          list [-account -ticker -brief] | get -id | add -account -stock -qty | add-by-ticker -account -ticker -qty | bulk -account -updates | update -id -qty | delete -id
-  sync             -account NAME [-confirm-empty]   (KIS/Toss account sync, routed by account link)
+  sync             -account NAME_OR_UUID [-confirm-empty]   (KIS/Toss account sync, routed by account link)
   classify-stocks  backfill asset_class via KIS
   dashboard        [-no-change-rates] [-sort {value,1d,1m,6m,1y}] [-asc] [-benchmark-mode {lump-sum,timing-matched}]   (portfolio summary)
   snapshot         -fx RATE [-stale-days N]   (rebalance-plan snapshot: holdings valued + grouped, JSON)
@@ -104,7 +104,7 @@ resources:
   price-sync       refresh stock prices once
   price-backfill   -ticker T -from YYYY-MM-DD -to YYYY-MM-DD   (backfill historical closes for one ticker)
   toss             market data / account / order queries via Toss Open API (see 'pm toss help')
-  kis              order-cash -account NAME [-ticker T -price P]   (KIS 매수가능금액 조회)
+  kis              order-cash -account NAME_OR_UUID [-ticker T -price P]   (KIS 매수가능금액 조회)
 
 Every subcommand prints indented JSON to stdout and exits non-zero on error.`)
 }

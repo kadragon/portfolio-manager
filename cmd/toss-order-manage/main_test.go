@@ -268,3 +268,29 @@ func TestResolveTossAccountNameCase(t *testing.T) {
 		}
 	}
 }
+
+func TestResolveTossAccountSeqUUID(t *testing.T) {
+	conn, queries, err := db.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	c := container.NewWithQueries(conn, queries)
+	ctx := context.Background()
+	if _, err := c.Accounts.Create(ctx, "TOSS", numeric.Zero); err != nil {
+		t.Fatal(err)
+	}
+	selected, err := c.Accounts.Create(ctx, "TOSS", numeric.Zero)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seq := int64(42)
+	selected.TossAccountSeq = &seq
+	if _, err := c.Accounts.Update(ctx, selected); err != nil {
+		t.Fatal(err)
+	}
+	got, err := resolveTossAccountSeq(ctx, c, selected.ID.String())
+	if err != nil || got != "42" {
+		t.Fatalf("resolve account: got %q, %v", got, err)
+	}
+}

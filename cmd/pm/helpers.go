@@ -10,7 +10,7 @@ import (
 	"github.com/kadragon/portfolio-manager/internal/uuidx"
 )
 
-func resolveAccountByName(ctx context.Context, c *container.Container, name string) (models.Account, error) {
+func resolveAccountRef(ctx context.Context, c *container.Container, name string) (models.Account, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return models.Account{}, fmt.Errorf("-account is required")
@@ -19,7 +19,7 @@ func resolveAccountByName(ctx context.Context, c *container.Container, name stri
 	if err != nil {
 		return models.Account{}, fmt.Errorf("list accounts: %w", err)
 	}
-	account, ambiguous := models.MatchAccountName(accounts, name, func(a, b string) bool { return a == b })
+	account, ambiguous := models.MatchAccountRef(accounts, name, func(a, b string) bool { return a == b })
 	if len(ambiguous) > 0 {
 		return models.Account{}, fmt.Errorf("account name %q is ambiguous: matches %s", name, strings.Join(ambiguous, ", "))
 	}

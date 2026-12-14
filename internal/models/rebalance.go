@@ -1,6 +1,8 @@
 package models
 
 import (
+	"errors"
+
 	"github.com/kadragon/portfolio-manager/internal/ktime"
 	"github.com/kadragon/portfolio-manager/internal/numeric"
 	"github.com/kadragon/portfolio-manager/internal/uuidx"
@@ -35,6 +37,9 @@ type OrderIntent struct {
 	// LimitPrice is the limit price for a limit order; empty means market.
 	LimitPrice string
 }
+
+// ErrOrderOutcomeUnknown indicates the broker may have received the order.
+var ErrOrderOutcomeUnknown = errors.New("order submission outcome unknown")
 
 // OrderExecutionRecord is the persisted form of a KIS order execution.
 type OrderExecutionRecord struct {
