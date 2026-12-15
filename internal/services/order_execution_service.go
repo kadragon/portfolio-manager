@@ -212,7 +212,6 @@ func (s *OrderExecutionService) ResolveAccount(ctx context.Context, name string)
 	return *account, nil
 }
 
-// classifyOrderResult keeps potentially accepted orders out of the retry path.
 func classifyOrderResult(broker models.Broker, raw map[string]any, err error) (status, message string) {
 	if err != nil {
 		if errors.Is(err, models.ErrOrderOutcomeUnknown) {

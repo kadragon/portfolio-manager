@@ -82,6 +82,7 @@ func TestOrderExecutionBrokerReplies(t *testing.T) {
 	}{
 		{"lost", "Toss", "069500", 0, "", "unconfirmed"},
 		{"truncated", "Toss", "069500", 200, "", "unconfirmed"},
+		{"truncated rejection", "Toss", "069500", 403, "", "failed"},
 		{"malformed", "Toss", "069500", 200, "{", "unconfirmed"},
 		{"missing ID", "Toss", "069500", 200, `{"result":{}}`, "unconfirmed"},
 		{"rejected", "Toss", "069500", 400, `{"error":{"code":"INVALID"}}`, "failed"},

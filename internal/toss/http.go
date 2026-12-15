@@ -129,6 +129,10 @@ func doRequest[T any](c *Client, prefix string, req *http.Request) (T, error) {
 	defer func() { _ = resp.Body.Close() }()
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
+		switch resp.StatusCode {
+		case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests, http.StatusUnprocessableEntity:
+			return zero, fmt.Errorf("%s: HTTP %d: read response: %w", prefix, resp.StatusCode, err)
+		}
 		return zero, &responseError{fmt.Errorf("%s: read response: %w", prefix, err)}
 	}
 	if resp.StatusCode >= 400 {
