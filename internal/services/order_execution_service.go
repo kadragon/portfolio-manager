@@ -212,12 +212,12 @@ func (s *OrderExecutionService) ResolveAccount(ctx context.Context, name string)
 	return *account, nil
 }
 
-// classifyOrderResult converts broker responses to audit statuses. A KIS order
-// transport failure after possible submission or a reply without a readable
-// result code leaves the outcome unknown. Toss's client checks for an order ID.
 func classifyOrderResult(broker models.Broker, raw map[string]any, err error) (status, message string) {
 	if err != nil {
-		if broker == models.BrokerKIS && errors.Is(err, models.ErrOrderOutcomeUnknown) {
+		if errors.Is(err, models.ErrOrderOutcomeUnknown) {
+			if broker == models.BrokerToss {
+				return "unconfirmed", fmt.Sprintf("%v; check Toss order history before retrying", err)
+			}
 			return "unconfirmed", fmt.Sprintf("%v; check KIS order history before retrying", err)
 		}
 		return "failed", err.Error()
@@ -226,8 +226,8 @@ func classifyOrderResult(broker models.Broker, raw map[string]any, err error) (s
 		return "success", ""
 	}
 	rtCode, ok := raw["rt_cd"].(string)
-	if !ok {
-		return "unconfirmed", "KIS order response has no string rt_cd; check KIS order history before retrying"
+	if !ok || strings.TrimSpace(rtCode) == "" {
+		return "unconfirmed", "KIS order response has no readable rt_cd; check KIS order history before retrying"
 	}
 	if rtCode != "0" {
 		msg, _ := raw["msg1"].(string)
