@@ -10,7 +10,6 @@ import (
 	"github.com/kadragon/portfolio-manager/internal/models"
 	"github.com/kadragon/portfolio-manager/internal/numeric"
 	"github.com/kadragon/portfolio-manager/internal/uuidx"
-	"github.com/shopspring/decimal"
 )
 
 // KISOrderClient places a single order through KIS (domestic or overseas).
@@ -102,6 +101,22 @@ func (s *OrderExecutionService) PlaceOrder(
 	return s.PlaceResolvedOrder(ctx, account, ticker, side, quantity, exchange, currency, price)
 }
 
+// ParseLimitPrice returns nil for a market order and a positive price for a limit order.
+func ParseLimitPrice(price string) (*numeric.Decimal, error) {
+	price = strings.TrimSpace(price)
+	if price == "" {
+		return nil, nil
+	}
+	p, err := numeric.FromString(price)
+	if err != nil {
+		return nil, fmt.Errorf("price must be a valid number, got %q", price)
+	}
+	if !p.IsPositive() {
+		return nil, fmt.Errorf("price must be positive, got %q", price)
+	}
+	return &p, nil
+}
+
 // PlaceResolvedOrder executes against the same account shown in the CLI banner.
 func (s *OrderExecutionService) PlaceResolvedOrder(ctx context.Context, account models.Account, ticker, side string, quantity int, exchange, currency, price string) (models.OrderExecutionRecord, error) {
 	side = strings.ToLower(strings.TrimSpace(side))
@@ -112,24 +127,14 @@ func (s *OrderExecutionService) PlaceResolvedOrder(ctx context.Context, account 
 	if quantity <= 0 {
 		return models.OrderExecutionRecord{}, fmt.Errorf("quantity must be positive, got %d", quantity)
 	}
-	// A non-empty price makes this a limit order; reject a malformed or
-	// non-positive value here rather than passing the raw string to the broker,
-	// where a typo would be spent as a live order attempt and surface only as a
-	// broker rejection. An empty price keeps the market-order path unchanged.
 	price = strings.TrimSpace(price)
+	priceDec, err := ParseLimitPrice(price)
+	if err != nil {
+		return models.OrderExecutionRecord{}, err
+	}
 	orderType := "market"
-	var priceDec *numeric.Decimal
-	if price != "" {
-		p, perr := decimal.NewFromString(price)
-		if perr != nil {
-			return models.OrderExecutionRecord{}, fmt.Errorf("price must be a valid number, got %q", price)
-		}
-		if !p.IsPositive() {
-			return models.OrderExecutionRecord{}, fmt.Errorf("price must be positive, got %q", price)
-		}
+	if priceDec != nil {
 		orderType = "limit"
-		d := numeric.Wrap(p)
-		priceDec = &d
 	}
 
 	var raw map[string]any

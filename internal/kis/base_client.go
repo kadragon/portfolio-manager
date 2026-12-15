@@ -87,6 +87,9 @@ func postWithRetry(
 			return nil, err
 		}
 	}
+	if status == http.StatusBadGateway || status == http.StatusGatewayTimeout {
+		return nil, fmt.Errorf("%w: KIS HTTP %d: %s", models.ErrOrderOutcomeUnknown, status, body)
+	}
 	if status >= 400 {
 		return nil, fmt.Errorf("KIS HTTP %d: %s", status, string(body))
 	}

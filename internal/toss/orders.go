@@ -38,17 +38,21 @@ func (c *Client) CreateOrder(ctx context.Context, accountSeq string, req OrderCr
 	}
 	headers := map[string]string{"X-Tossinvest-Account": accountSeq}
 	resp, err := doPost[OrderResponse](ctx, c, "toss order", "/api/v1/orders", req, headers)
-	if err != nil {
-		var lost *responseError
-		if errors.As(err, &lost) {
-			return OrderResponse{}, fmt.Errorf("%w: %w", models.ErrOrderOutcomeUnknown, err)
-		}
-		return OrderResponse{}, err
+	return resp, orderMutationError(err, "orderId", resp.OrderID)
+}
+
+// orderMutationError marks a lost/unreadable reply, or a success reply missing
+// the required ID field, as ErrOrderOutcomeUnknown. An empty field skips the ID
+// check (conditional cancellation returns 204 with no body).
+func orderMutationError(err error, field, id string) error {
+	var lost *responseError
+	if errors.As(err, &lost) {
+		return fmt.Errorf("%w: %w", models.ErrOrderOutcomeUnknown, err)
 	}
-	if strings.TrimSpace(resp.OrderID) == "" {
-		return OrderResponse{}, fmt.Errorf("%w: toss order: missing orderId", models.ErrOrderOutcomeUnknown)
+	if err == nil && field != "" && strings.TrimSpace(id) == "" {
+		return fmt.Errorf("%w: toss order: missing %s", models.ErrOrderOutcomeUnknown, field)
 	}
-	return resp, nil
+	return err
 }
 
 // validate enforces the OrderCreateRequest oneOf shape from the Toss OpenAPI
@@ -122,7 +126,8 @@ func (c *Client) ModifyOrder(ctx context.Context, accountSeq, orderID string, re
 	}
 	headers := map[string]string{"X-Tossinvest-Account": accountSeq}
 	path := "/api/v1/orders/" + url.PathEscape(orderID) + "/modify"
-	return doPost[OrderOperationResponse](ctx, c, "toss order modify", path, req, headers)
+	resp, err := doPost[OrderOperationResponse](ctx, c, "toss order modify", path, req, headers)
+	return resp, orderMutationError(err, "orderId", resp.OrderID)
 }
 
 // CancelOrder cancels an existing order. The endpoint takes no meaningful
@@ -132,7 +137,8 @@ func (c *Client) ModifyOrder(ctx context.Context, accountSeq, orderID string, re
 func (c *Client) CancelOrder(ctx context.Context, accountSeq, orderID string) (OrderOperationResponse, error) {
 	headers := map[string]string{"X-Tossinvest-Account": accountSeq}
 	path := "/api/v1/orders/" + url.PathEscape(orderID) + "/cancel"
-	return doPost[OrderOperationResponse](ctx, c, "toss order cancel", path, struct{}{}, headers)
+	resp, err := doPost[OrderOperationResponse](ctx, c, "toss order cancel", path, struct{}{}, headers)
+	return resp, orderMutationError(err, "orderId", resp.OrderID)
 }
 
 // PlaceOrder creates a quantity order for the given Toss accountSeq: LIMIT
