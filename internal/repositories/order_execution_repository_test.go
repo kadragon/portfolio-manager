@@ -7,6 +7,7 @@ import (
 	"github.com/kadragon/portfolio-manager/internal/db"
 	"github.com/kadragon/portfolio-manager/internal/numeric"
 	"github.com/kadragon/portfolio-manager/internal/repositories"
+	"github.com/kadragon/portfolio-manager/internal/uuidx"
 )
 
 func newOrderExecRepo(t *testing.T) *repositories.OrderExecutionRepository {
@@ -24,7 +25,7 @@ func TestOrderExecutionCreate(t *testing.T) {
 	ctx := context.Background()
 
 	limitPrice := numeric.FromInt(74000)
-	rec, err := r.Create(ctx, "005930", "buy", 10, "KRW", "filled", "ok", "KRX",
+	rec, err := r.Create(ctx, uuidx.New(), "Savings", "005930", "buy", 10, "KRW", "filled", "ok", "KRX",
 		"limit", &limitPrice, map[string]any{"rt_cd": "0"})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -51,7 +52,7 @@ func TestOrderExecutionCreateMarketOrder(t *testing.T) {
 	r := newOrderExecRepo(t)
 	ctx := context.Background()
 
-	rec, err := r.Create(ctx, "AAPL", "buy", 1, "USD", "filled", "ok", "NASD",
+	rec, err := r.Create(ctx, uuidx.New(), "Savings", "AAPL", "buy", 1, "USD", "filled", "ok", "NASD",
 		"market", nil, nil)
 	if err != nil {
 		t.Fatalf("Create: %v", err)
@@ -78,7 +79,7 @@ func TestOrderExecutionListRecent(t *testing.T) {
 	ctx := context.Background()
 
 	for i := 0; i < 3; i++ {
-		_, err := r.Create(ctx, "AAPL", "sell", i+1, "USD", "filled", "", "NASD", "market", nil, nil)
+		_, err := r.Create(ctx, uuidx.New(), "Savings", "AAPL", "sell", i+1, "USD", "filled", "", "NASD", "market", nil, nil)
 		if err != nil {
 			t.Fatalf("Create[%d]: %v", i, err)
 		}
@@ -107,10 +108,10 @@ func TestOrderExecutionListRecentEmpty(t *testing.T) {
 func TestOrderExecutionListFilters(t *testing.T) {
 	r := newOrderExecRepo(t)
 	ctx := context.Background()
-	if _, err := r.Create(ctx, "AAPL", "buy", 1, "USD", "filled", "ok", "NASD", "market", nil, nil); err != nil {
+	if _, err := r.Create(ctx, uuidx.New(), "Savings", "AAPL", "buy", 1, "USD", "filled", "ok", "NASD", "market", nil, nil); err != nil {
 		t.Fatalf("Create filled: %v", err)
 	}
-	if _, err := r.Create(ctx, "005930", "sell", 2, "KRW", "failed", "rejected", "KRX", "market", nil, nil); err != nil {
+	if _, err := r.Create(ctx, uuidx.New(), "Savings", "005930", "sell", 2, "KRW", "failed", "rejected", "KRX", "market", nil, nil); err != nil {
 		t.Fatalf("Create failed: %v", err)
 	}
 

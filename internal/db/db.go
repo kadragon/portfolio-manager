@@ -36,6 +36,8 @@ var addedColumns = []struct{ table, column, columnType string }{
 	{"accounts", "cash_balance_usd", "DECIMAL(10, 10)"},
 	{"order_executions", "order_type", "TEXT"},
 	{"order_executions", "price", "DECIMAL(10, 10)"},
+	{"order_executions", "account_id", "TEXT"},
+	{"order_executions", "account_name", "TEXT"},
 }
 
 // migrate applies idempotent ALTER TABLE ADD COLUMN for every entry in

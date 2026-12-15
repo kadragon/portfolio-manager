@@ -315,13 +315,8 @@ type kisAuth struct {
 	tokenManager *kis.TokenManager
 }
 
-func buildKISAuth() *kisAuth {
-	appKey := strings.TrimSpace(os.Getenv("KIS_APP_KEY"))
-	appSecret := strings.TrimSpace(os.Getenv("KIS_APP_SECRET"))
-	if appKey == "" || appSecret == "" {
-		return nil
-	}
-
+// KISEnvironment returns the normalized trading environment after configuration loading.
+func KISEnvironment() string {
 	env := strings.ToLower(strings.TrimSpace(os.Getenv("KIS_ENV")))
 	if env == "" {
 		env = "real"
@@ -330,6 +325,17 @@ func buildKISAuth() *kisAuth {
 		env = env[:i]
 	}
 
+	return env
+}
+
+func buildKISAuth() *kisAuth {
+	appKey := strings.TrimSpace(os.Getenv("KIS_APP_KEY"))
+	appSecret := strings.TrimSpace(os.Getenv("KIS_APP_SECRET"))
+	if appKey == "" || appSecret == "" {
+		return nil
+	}
+
+	env := KISEnvironment()
 	custType := strings.TrimSpace(os.Getenv("KIS_CUST_TYPE"))
 	if custType == "" {
 		custType = "P"

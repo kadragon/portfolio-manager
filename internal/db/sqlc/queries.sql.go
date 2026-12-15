@@ -173,9 +173,9 @@ func (q *Queries) CreateHolding(ctx context.Context, arg CreateHoldingParams) (H
 
 const createOrderExecution = `-- name: CreateOrderExecution :one
 
-INSERT INTO order_executions (id, ticker, side, quantity, currency, exchange, status, message, raw_response, order_type, price, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-RETURNING id, ticker, side, quantity, currency, exchange, status, message, raw_response, order_type, price, created_at
+INSERT INTO order_executions (id, ticker, side, quantity, currency, exchange, status, message, raw_response, order_type, price, account_id, account_name, created_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+RETURNING id, ticker, side, quantity, currency, exchange, status, message, raw_response, order_type, price, account_id, account_name, created_at
 `
 
 type CreateOrderExecutionParams struct {
@@ -190,6 +190,8 @@ type CreateOrderExecutionParams struct {
 	RawResponse sql.NullString
 	OrderType   sql.NullString
 	Price       *numeric.Decimal
+	AccountID   *uuidx.UUID
+	AccountName sql.NullString
 	CreatedAt   ktime.Time
 }
 
@@ -207,6 +209,8 @@ func (q *Queries) CreateOrderExecution(ctx context.Context, arg CreateOrderExecu
 		arg.RawResponse,
 		arg.OrderType,
 		arg.Price,
+		arg.AccountID,
+		arg.AccountName,
 		arg.CreatedAt,
 	)
 	var i OrderExecution
@@ -222,6 +226,8 @@ func (q *Queries) CreateOrderExecution(ctx context.Context, arg CreateOrderExecu
 		&i.RawResponse,
 		&i.OrderType,
 		&i.Price,
+		&i.AccountID,
+		&i.AccountName,
 		&i.CreatedAt,
 	)
 	return i, err
@@ -779,7 +785,7 @@ func (q *Queries) ListHoldingsByAccount(ctx context.Context, accountID uuidx.UUI
 }
 
 const listOrderExecutions = `-- name: ListOrderExecutions :many
-SELECT id, ticker, side, quantity, currency, exchange, status, message, raw_response, order_type, price, created_at FROM order_executions
+SELECT id, ticker, side, quantity, currency, exchange, status, message, raw_response, order_type, price, account_id, account_name, created_at FROM order_executions
 WHERE (CAST(?1 AS TEXT) = '' OR ticker = CAST(?1 AS TEXT))
   AND (CAST(?2 AS TEXT) = '' OR status = CAST(?2 AS TEXT))
 ORDER BY created_at DESC
@@ -813,6 +819,8 @@ func (q *Queries) ListOrderExecutions(ctx context.Context, arg ListOrderExecutio
 			&i.RawResponse,
 			&i.OrderType,
 			&i.Price,
+			&i.AccountID,
+			&i.AccountName,
 			&i.CreatedAt,
 		); err != nil {
 			return nil, err
@@ -829,7 +837,7 @@ func (q *Queries) ListOrderExecutions(ctx context.Context, arg ListOrderExecutio
 }
 
 const listRecentOrderExecutions = `-- name: ListRecentOrderExecutions :many
-SELECT id, ticker, side, quantity, currency, exchange, status, message, raw_response, order_type, price, created_at FROM order_executions ORDER BY created_at DESC LIMIT ?
+SELECT id, ticker, side, quantity, currency, exchange, status, message, raw_response, order_type, price, account_id, account_name, created_at FROM order_executions ORDER BY created_at DESC LIMIT ?
 `
 
 func (q *Queries) ListRecentOrderExecutions(ctx context.Context, limit int64) ([]OrderExecution, error) {
@@ -853,6 +861,8 @@ func (q *Queries) ListRecentOrderExecutions(ctx context.Context, limit int64) ([
 			&i.RawResponse,
 			&i.OrderType,
 			&i.Price,
+			&i.AccountID,
+			&i.AccountName,
 			&i.CreatedAt,
 		); err != nil {
 			return nil, err

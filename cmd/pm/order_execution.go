@@ -16,17 +16,19 @@ import (
 // orderExecutionOutput omits RawResponse because broker payloads can contain
 // account metadata that should not be emitted by a general-purpose list command.
 type orderExecutionOutput struct {
-	ID        uuidx.UUID
-	Ticker    string
-	Side      string
-	Quantity  int
-	Currency  string
-	Exchange  string
-	Status    string
-	Message   string
-	OrderType string
-	Price     *numeric.Decimal
-	CreatedAt ktime.Time
+	AccountID   *uuidx.UUID
+	AccountName string
+	ID          uuidx.UUID
+	Ticker      string
+	Side        string
+	Quantity    int
+	Currency    string
+	Exchange    string
+	Status      string
+	Message     string
+	OrderType   string
+	Price       *numeric.Decimal
+	CreatedAt   ktime.Time
 }
 
 func runOrderExecution(ctx context.Context, c *container.Container, args []string) error {
@@ -67,17 +69,19 @@ func toOrderExecutionOutputs(records []models.OrderExecutionRecord) []orderExecu
 	output := make([]orderExecutionOutput, len(records))
 	for i, record := range records {
 		output[i] = orderExecutionOutput{
-			ID:        record.ID,
-			Ticker:    record.Ticker,
-			Side:      record.Side,
-			Quantity:  record.Quantity,
-			Currency:  record.Currency,
-			Exchange:  record.Exchange,
-			Status:    record.Status,
-			Message:   record.Message,
-			OrderType: record.OrderType,
-			Price:     record.Price,
-			CreatedAt: record.CreatedAt,
+			ID:          record.ID,
+			AccountID:   record.AccountID,
+			AccountName: record.AccountName,
+			Ticker:      record.Ticker,
+			Side:        record.Side,
+			Quantity:    record.Quantity,
+			Currency:    record.Currency,
+			Exchange:    record.Exchange,
+			Status:      record.Status,
+			Message:     record.Message,
+			OrderType:   record.OrderType,
+			Price:       record.Price,
+			CreatedAt:   record.CreatedAt,
 		}
 	}
 	return output

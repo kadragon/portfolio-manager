@@ -38,7 +38,7 @@ type orderAccountLister interface {
 type orderExecutionRecorder interface {
 	Create(
 		ctx context.Context,
-		ticker, side string,
+		accountID uuidx.UUID, accountName string, ticker, side string,
 		quantity int,
 		currency, status, message string,
 		exchange string,
@@ -94,6 +94,16 @@ func (s *OrderExecutionService) PlaceOrder(
 	quantity int,
 	exchange, currency, price string,
 ) (models.OrderExecutionRecord, error) {
+	account, err := s.ResolveAccount(ctx, accountName)
+	if err != nil {
+		return models.OrderExecutionRecord{}, err
+	}
+
+	return s.PlaceResolvedOrder(ctx, account, ticker, side, quantity, exchange, currency, price)
+}
+
+// PlaceResolvedOrder executes against the same account shown in the CLI banner.
+func (s *OrderExecutionService) PlaceResolvedOrder(ctx context.Context, account models.Account, ticker, side string, quantity int, exchange, currency, price string) (models.OrderExecutionRecord, error) {
 	side = strings.ToLower(strings.TrimSpace(side))
 	if side != "buy" && side != "sell" {
 		return models.OrderExecutionRecord{}, fmt.Errorf("side must be buy or sell, got %q", side)
@@ -120,11 +130,6 @@ func (s *OrderExecutionService) PlaceOrder(
 		orderType = "limit"
 		d := numeric.Wrap(p)
 		priceDec = &d
-	}
-
-	account, err := s.findAccount(ctx, accountName)
-	if err != nil {
-		return models.OrderExecutionRecord{}, err
 	}
 
 	var raw map[string]any
@@ -166,7 +171,7 @@ func (s *OrderExecutionService) PlaceOrder(
 		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 	}
-	record, cerr := s.executions.Create(ctx, ticker, side, quantity, currency, status, message, exchange, orderType, priceDec, raw)
+	record, cerr := s.executions.Create(ctx, account.ID, account.Name, ticker, side, quantity, currency, status, message, exchange, orderType, priceDec, raw)
 	if cerr != nil {
 		// The order attempt itself (status/message) already happened and must not
 		// be lost or mistaken for "never attempted" — a caller that saw a bare
@@ -175,7 +180,7 @@ func (s *OrderExecutionService) PlaceOrder(
 		// record instead, and no error, so it's reported exactly like any other
 		// result.
 		return models.OrderExecutionRecord{
-			ID: uuidx.New(), Ticker: ticker, Side: side, Quantity: quantity,
+			ID: uuidx.New(), AccountID: &account.ID, AccountName: account.Name, Ticker: ticker, Side: side, Quantity: quantity,
 			Currency: currency, Exchange: exchange, Status: status,
 			OrderType:   orderType,
 			Price:       priceDec,
@@ -186,8 +191,8 @@ func (s *OrderExecutionService) PlaceOrder(
 	return record, nil
 }
 
-// findAccount rejects ambiguous UUID and name matches.
-func (s *OrderExecutionService) findAccount(ctx context.Context, name string) (models.Account, error) {
+// ResolveAccount rejects ambiguous UUID and name matches.
+func (s *OrderExecutionService) ResolveAccount(ctx context.Context, name string) (models.Account, error) {
 	accounts, err := s.accounts.ListAll(ctx)
 	if err != nil {
 		return models.Account{}, err

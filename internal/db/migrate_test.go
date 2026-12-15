@@ -153,16 +153,13 @@ func TestOpenMemoryHasNewColumns(t *testing.T) {
 	if n := countCol(columnNames(t, sqlDB, "stocks"), "asset_class"); n != 1 {
 		t.Errorf("fresh stocks.asset_class count = %d, want 1", n)
 	}
-	for _, column := range []string{"order_type", "price"} {
+	for _, column := range []string{"order_type", "price", "account_id", "account_name"} {
 		if n := countCol(columnNames(t, sqlDB, "order_executions"), column); n != 1 {
 			t.Errorf("fresh order_executions.%s count = %d, want 1", column, n)
 		}
 	}
 }
 
-// TestMigrateAddsOrderExecutionColumns exercises the production upgrade path: a
-// DB whose order_executions table predates order_type/price gains both columns
-// on migrate, and an existing row survives with NULL values.
 func TestMigrateAddsOrderExecutionColumns(t *testing.T) {
 	sqlDB, err := sql.Open("sqlite", "file::memory:?_pragma=foreign_keys(1)&cache=shared")
 	if err != nil {
@@ -203,19 +200,14 @@ CREATE TABLE "order_executions" (
 	}
 
 	cols := columnNames(t, sqlDB, "order_executions")
-	for _, column := range []string{"order_type", "price"} {
+	for _, column := range []string{"order_type", "price", "account_id", "account_name"} {
 		if n := countCol(cols, column); n != 1 {
 			t.Errorf("order_executions.%s count = %d, want 1 (cols: %v)", column, n, cols)
 		}
 	}
 
-	var orderType, price any
-	if err := sqlDB.QueryRowContext(ctx,
-		`SELECT order_type, price FROM order_executions WHERE id = ?`, rowID,
-	).Scan(&orderType, &price); err != nil {
-		t.Fatalf("read migrated row: %v", err)
-	}
-	if orderType != nil || price != nil {
-		t.Fatalf("migrated legacy order_type/price = %v, %v; want NULL, NULL", orderType, price)
+	rows, err := dbsqlc.New(sqlDB).ListRecentOrderExecutions(ctx, 1)
+	if err != nil || len(rows) != 1 || rows[0].ID != rowID || rows[0].OrderType.Valid || rows[0].Price != nil || rows[0].AccountID != nil || rows[0].AccountName.Valid {
+		t.Fatalf("expected legacy row with NULL order metadata, got %+v, %v", rows, err)
 	}
 }

@@ -34,7 +34,7 @@ type fakeExecutionRecorder struct {
 
 func (f *fakeExecutionRecorder) Create(
 	ctx context.Context,
-	ticker, side string,
+	accountID uuidx.UUID, accountName string, ticker, side string,
 	quantity int,
 	currency, status, message string,
 	exchange string,
@@ -47,7 +47,7 @@ func (f *fakeExecutionRecorder) Create(
 	}
 	f.calls = append(f.calls, executionCall{ticker, side, currency, status, message, exchange, orderType, quantity, price, rawResponse})
 	return models.OrderExecutionRecord{
-		ID: uuidx.New(), Ticker: ticker, Side: side, Quantity: quantity,
+		ID: uuidx.New(), AccountID: &accountID, AccountName: accountName, Ticker: ticker, Side: side, Quantity: quantity,
 		Currency: currency, Exchange: exchange, Status: status, Message: message,
 		OrderType: orderType, Price: price, RawResponse: rawResponse,
 	}, nil
@@ -254,12 +254,13 @@ func TestOrderExecutionService_PlaceOrder_TransportErrorStillRecorded(t *testing
 }
 
 func TestOrderExecutionService_PlaceOrder_InvalidSideOrQuantity(t *testing.T) {
-	svc := NewOrderExecutionService(&fakeAccountLister{}, &fakeExecutionRecorder{}, nil, nil)
-	if _, err := svc.PlaceOrder(context.Background(), "ISA", "069500", "hold", 1, "", "KRW", ""); err == nil {
-		t.Error("expected error for invalid side")
+	accounts := &fakeAccountLister{accounts: []models.Account{kisAccount("ISA", nil)}}
+	svc := NewOrderExecutionService(accounts, &fakeExecutionRecorder{}, nil, nil)
+	if _, err := svc.PlaceOrder(context.Background(), "ISA", "069500", "hold", 1, "", "KRW", ""); err == nil || !strings.Contains(err.Error(), "side must be buy or sell") {
+		t.Errorf("expected invalid side error, got %v", err)
 	}
-	if _, err := svc.PlaceOrder(context.Background(), "ISA", "069500", "buy", 0, "", "KRW", ""); err == nil {
-		t.Error("expected error for non-positive quantity")
+	if _, err := svc.PlaceOrder(context.Background(), "ISA", "069500", "buy", 0, "", "KRW", ""); err == nil || !strings.Contains(err.Error(), "quantity must be positive") {
+		t.Errorf("expected non-positive quantity error, got %v", err)
 	}
 }
 
@@ -403,17 +404,17 @@ func TestOrderExecutionService_PlaceOrder_TossPassesLimitPrice(t *testing.T) {
 func TestOrderAccountNameCase(t *testing.T) {
 	svc := NewOrderExecutionService(&fakeAccountLister{accounts: []models.Account{{Name: "ISA-2"}, {Name: " ISA\t"}}}, &fakeExecutionRecorder{}, nil, nil)
 	ctx := context.Background()
-	if got, err := svc.findAccount(ctx, " isa "); err != nil || got.Name != " ISA\t" {
+	if got, err := svc.ResolveAccount(ctx, " isa "); err != nil || got.Name != " ISA\t" {
 		t.Fatalf("got %q, %v", got.Name, err)
 	}
-	if _, err := svc.findAccount(ctx, "sa"); err == nil || err.Error() != "account name \"sa\" is ambiguous, matches: ISA-2,  ISA\t" {
+	if _, err := svc.ResolveAccount(ctx, "sa"); err == nil || err.Error() != "account name \"sa\" is ambiguous, matches: ISA-2,  ISA\t" {
 		t.Fatalf("unexpected ambiguity: %v", err)
 	}
 }
 
 func TestOrderAccountNameCaseVariantsAmbiguous(t *testing.T) {
 	svc := NewOrderExecutionService(&fakeAccountLister{accounts: []models.Account{{Name: "ISA"}, {Name: "isa"}}}, &fakeExecutionRecorder{}, nil, nil)
-	if _, err := svc.findAccount(context.Background(), "Isa"); err == nil || err.Error() != `account name "Isa" is ambiguous, matches: ISA, isa` {
+	if _, err := svc.ResolveAccount(context.Background(), "Isa"); err == nil || err.Error() != `account name "Isa" is ambiguous, matches: ISA, isa` {
 		t.Fatalf("want ambiguity error, got %v", err)
 	}
 }
