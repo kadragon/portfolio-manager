@@ -2,6 +2,7 @@ package toss
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -38,10 +39,14 @@ func (c *Client) CreateOrder(ctx context.Context, accountSeq string, req OrderCr
 	headers := map[string]string{"X-Tossinvest-Account": accountSeq}
 	resp, err := doPost[OrderResponse](ctx, c, "toss order", "/api/v1/orders", req, headers)
 	if err != nil {
+		var lost *responseError
+		if errors.As(err, &lost) {
+			return OrderResponse{}, fmt.Errorf("%w: %w", models.ErrOrderOutcomeUnknown, err)
+		}
 		return OrderResponse{}, err
 	}
-	if resp.OrderID == "" {
-		return OrderResponse{}, fmt.Errorf("toss order: missing orderId")
+	if strings.TrimSpace(resp.OrderID) == "" {
+		return OrderResponse{}, fmt.Errorf("%w: toss order: missing orderId", models.ErrOrderOutcomeUnknown)
 	}
 	return resp, nil
 }

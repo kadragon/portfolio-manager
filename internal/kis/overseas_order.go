@@ -2,7 +2,6 @@ package kis
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -59,11 +58,7 @@ func (c *OverseasOrderClient) PlaceOrder(ctx context.Context, ticker, side strin
 		return nil, err
 	}
 
-	var result map[string]any
-	if err := json.Unmarshal(body, &result); err != nil {
-		return nil, err
-	}
-	return result, nil
+	return decodeOrderResponse(body)
 }
 
 func overseasOrderTrID(side string, demo bool) string {

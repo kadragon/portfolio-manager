@@ -93,6 +93,14 @@ func postWithRetry(
 	return body, nil
 }
 
+func decodeOrderResponse(body []byte) (map[string]any, error) {
+	var result map[string]any
+	if err := json.Unmarshal(body, &result); err != nil {
+		return nil, fmt.Errorf("%w: %w", models.ErrOrderOutcomeUnknown, err)
+	}
+	return result, nil
+}
+
 func doPost(ctx context.Context, client *http.Client, url string, payload any, headers map[string]string) ([]byte, int, error) {
 	data, err := json.Marshal(payload)
 	if err != nil {

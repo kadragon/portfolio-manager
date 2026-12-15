@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 )
 
@@ -105,16 +107,29 @@ func doDelete[T any](ctx context.Context, c *Client, prefix, path string, header
 	return doRequest[T](c, prefix, req)
 }
 
+// responseError marks a missing or unreadable reply after possible transmission.
+// Only order creation translates it into an unknown submission outcome.
+type responseError struct{ error }
+
+func (e *responseError) Unwrap() error { return e.error }
+
 func doRequest[T any](c *Client, prefix string, req *http.Request) (T, error) {
 	var zero T
+	if err := req.Context().Err(); err != nil {
+		return zero, fmt.Errorf("%s: request: %w", prefix, err)
+	}
 	resp, err := c.HTTP.Do(req) //nolint:gosec // BaseURL is operator-controlled config or httptest URL.
 	if err != nil {
-		return zero, fmt.Errorf("%s: request: %w", prefix, err)
+		var opErr *net.OpError
+		if errors.As(err, &opErr) && opErr.Op == "dial" {
+			return zero, fmt.Errorf("%s: request: %w", prefix, err)
+		}
+		return zero, &responseError{fmt.Errorf("%s: request: %w", prefix, err)}
 	}
 	defer func() { _ = resp.Body.Close() }()
 	respBody, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return zero, fmt.Errorf("%s: read response: %w", prefix, err)
+		return zero, &responseError{fmt.Errorf("%s: read response: %w", prefix, err)}
 	}
 	if resp.StatusCode >= 400 {
 		apiErr := parseAPIError(prefix, resp.StatusCode, respBody)
@@ -133,7 +148,7 @@ func doRequest[T any](c *Client, prefix string, req *http.Request) (T, error) {
 	}
 	var env apiEnvelope[T]
 	if err := json.Unmarshal(respBody, &env); err != nil {
-		return zero, fmt.Errorf("%s: json unmarshal: %w", prefix, err)
+		return zero, &responseError{fmt.Errorf("%s: json unmarshal: %w", prefix, err)}
 	}
 	return env.Result, nil
 }
