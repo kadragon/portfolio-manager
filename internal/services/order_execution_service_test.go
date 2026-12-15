@@ -254,12 +254,13 @@ func TestOrderExecutionService_PlaceOrder_TransportErrorStillRecorded(t *testing
 }
 
 func TestOrderExecutionService_PlaceOrder_InvalidSideOrQuantity(t *testing.T) {
-	svc := NewOrderExecutionService(&fakeAccountLister{}, &fakeExecutionRecorder{}, nil, nil)
-	if _, err := svc.PlaceOrder(context.Background(), "ISA", "069500", "hold", 1, "", "KRW", ""); err == nil {
-		t.Error("expected error for invalid side")
+	accounts := &fakeAccountLister{accounts: []models.Account{kisAccount("ISA", nil)}}
+	svc := NewOrderExecutionService(accounts, &fakeExecutionRecorder{}, nil, nil)
+	if _, err := svc.PlaceOrder(context.Background(), "ISA", "069500", "hold", 1, "", "KRW", ""); err == nil || !strings.Contains(err.Error(), "side must be buy or sell") {
+		t.Errorf("expected invalid side error, got %v", err)
 	}
-	if _, err := svc.PlaceOrder(context.Background(), "ISA", "069500", "buy", 0, "", "KRW", ""); err == nil {
-		t.Error("expected error for non-positive quantity")
+	if _, err := svc.PlaceOrder(context.Background(), "ISA", "069500", "buy", 0, "", "KRW", ""); err == nil || !strings.Contains(err.Error(), "quantity must be positive") {
+		t.Errorf("expected non-positive quantity error, got %v", err)
 	}
 }
 

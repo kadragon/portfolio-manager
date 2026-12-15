@@ -160,9 +160,6 @@ func TestOpenMemoryHasNewColumns(t *testing.T) {
 	}
 }
 
-// TestMigrateAddsOrderExecutionColumns exercises the production upgrade path: a
-// DB whose order_executions table predates order metadata gains the new columns
-// on migrate, and an existing row survives with NULL values.
 func TestMigrateAddsOrderExecutionColumns(t *testing.T) {
 	sqlDB, err := sql.Open("sqlite", "file::memory:?_pragma=foreign_keys(1)&cache=shared")
 	if err != nil {
