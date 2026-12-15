@@ -67,7 +67,7 @@ func assertKISUnconfirmedSubmission(t *testing.T, transportErr error) {
 		t.Fatalf("expected an unconfirmed order requiring verification, got %+v, %v", record, err)
 	}
 	records, err := c.OrderExecutions.ListRecent(ctx, 2)
-	if err != nil || submissions != 1 || len(records) != 1 || records[0].ID != record.ID || records[0].Status != "unconfirmed" {
+	if err != nil || submissions != 1 || len(records) != 1 || records[0].ID != record.ID || records[0].Status != "unconfirmed" || records[0].AccountID == nil || *records[0].AccountID != account.ID || records[0].AccountName != account.Name {
 		t.Fatalf("expected one unconfirmed recorded submission, got %d submissions and %+v, %v", submissions, records, err)
 	}
 }

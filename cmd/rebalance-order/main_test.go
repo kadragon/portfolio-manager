@@ -1,0 +1,67 @@
+package main
+
+import (
+	"flag"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+
+	"github.com/kadragon/portfolio-manager/internal/container"
+	"github.com/kadragon/portfolio-manager/internal/numeric"
+)
+
+func TestOrderPreview(t *testing.T) {
+	if os.Getenv("PREVIEW_CHILD") == "1" {
+		flag.CommandLine = flag.NewFlagSet("preview", flag.ExitOnError)
+		os.Args = []string{"preview", "-account", "Savings", "-ticker", "005930", "-side", "buy", "-qty", "1"}
+		main()
+		return
+	}
+	for _, tc := range []struct{ broker, warning, wrong string }{
+		{"Toss", "REAL trading", "paper/demo"},
+		{"KIS", "paper/demo", "REAL trading"},
+	} {
+		t.Run(tc.broker, func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			c, err := container.New("test.db")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = c.Close() }()
+			a, err := c.Accounts.Create(t.Context(), "My Savings", numeric.Zero)
+			if err != nil {
+				t.Fatal(err)
+			}
+			no := "12345678-01"
+			a.KisAccountNo = &no
+			if tc.broker == "Toss" {
+				seq := int64(42)
+				a.TossAccountSeq = &seq
+			}
+			if _, err = c.Accounts.Update(t.Context(), a); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(".env", []byte("KIS_ENV=demo\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestOrderPreview$")
+			cmd.Env = []string{"PREVIEW_CHILD=1", "PORTFOLIO_DB_PATH=test.db"}
+			if tc.broker == "Toss" {
+				cmd.Env = append(cmd.Env, "KIS_ENV=demo")
+			}
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("%v: %s", err, out)
+			}
+			for _, want := range []string{"[DRY RUN]", a.Name, a.ID.String(), "broker=" + tc.broker, tc.warning} {
+				if !strings.Contains(string(out), want) || strings.Contains(string(out), tc.wrong) {
+					t.Fatalf("want %q without %q, got %s", want, tc.wrong, out)
+				}
+			}
+			if rows, err := c.OrderExecutions.ListRecent(t.Context(), 1); err != nil || len(rows) != 0 {
+				t.Fatalf("preview history %v, %v", rows, err)
+			}
+		})
+	}
+}

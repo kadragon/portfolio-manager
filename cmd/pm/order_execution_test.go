@@ -7,16 +7,18 @@ import (
 	"testing"
 
 	"github.com/kadragon/portfolio-manager/internal/numeric"
+	"github.com/kadragon/portfolio-manager/internal/uuidx"
 )
 
 func TestOrderExecutionList(t *testing.T) {
 	ctx := context.Background()
 	c := newAccountContainer(t)
-	if _, err := c.OrderExecutions.Create(ctx, "AAPL", "buy", 1, "USD", "filled", "ok", "NASD", "market", nil, nil); err != nil {
+	id := uuidx.New()
+	if _, err := c.OrderExecutions.Create(ctx, id, "Savings", "AAPL", "buy", 1, "USD", "filled", "ok", "NASD", "market", nil, nil); err != nil {
 		t.Fatalf("Create filled: %v", err)
 	}
 	limitPrice := numeric.FromInt(70000)
-	if _, err := c.OrderExecutions.Create(ctx, "005930", "sell", 2, "KRW", "failed", "rejected", "KRX", "limit", &limitPrice, map[string]any{"account": "sensitive"}); err != nil {
+	if _, err := c.OrderExecutions.Create(ctx, id, "Savings", "005930", "sell", 2, "KRW", "failed", "rejected", "KRX", "limit", &limitPrice, map[string]any{"account": "sensitive"}); err != nil {
 		t.Fatalf("Create failed: %v", err)
 	}
 
@@ -33,12 +35,18 @@ func TestOrderExecutionList(t *testing.T) {
 	if len(records) != 1 {
 		t.Fatalf("filtered record count = %d, want 1", len(records))
 	}
+	if records[0].AccountID == nil || *records[0].AccountID != id || records[0].AccountName != "Savings" {
+		t.Fatalf("wrong account: %+v", records[0])
+	}
 	encoded, err := json.Marshal(toOrderExecutionOutputs(records))
 	if err != nil {
 		t.Fatalf("marshal output: %v", err)
 	}
 	if strings.Contains(string(encoded), "RawResponse") || strings.Contains(string(encoded), "sensitive") {
 		t.Fatalf("order execution output exposed raw response: %s", encoded)
+	}
+	if !strings.Contains(string(encoded), `"AccountID":"`+id.String()+`"`) || !strings.Contains(string(encoded), `"AccountName":"Savings"`) {
+		t.Fatalf("missing account: %s", encoded)
 	}
 	// The limit order's type and price must be recoverable from the output.
 	if !strings.Contains(string(encoded), `"OrderType":"limit"`) {

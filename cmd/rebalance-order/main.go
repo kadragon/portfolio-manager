@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/kadragon/portfolio-manager/internal/container"
+	"github.com/kadragon/portfolio-manager/internal/models"
 	"github.com/kadragon/portfolio-manager/internal/services"
 )
 
@@ -37,24 +38,11 @@ func main() {
 		os.Exit(2)
 	}
 
-	env := strings.ToLower(strings.TrimSpace(os.Getenv("KIS_ENV")))
-	if env == "" {
-		env = "real"
+	open := container.NewReadOnly
+	if *yes {
+		open = container.New
 	}
-	fmt.Fprintf(os.Stderr, "KIS_ENV=%q — %s\n", env, envWarning(env))
-
-	orderType := "market"
-	if strings.TrimSpace(*price) != "" {
-		orderType = "limit @ " + strings.TrimSpace(*price)
-	}
-
-	if !*yes {
-		fmt.Printf("[DRY RUN] account=%s ticker=%s side=%s qty=%d exchange=%s currency=%s type=%s\n(rerun with -yes to actually place this order)\n",
-			*account, *ticker, *side, *qty, *exchange, *currency, orderType)
-		return
-	}
-
-	c, err := container.New("")
+	c, err := open("")
 	if err != nil {
 		log.Fatalf("init container: %v", err)
 	}
@@ -74,7 +62,33 @@ func main() {
 		tossClient,
 	)
 
-	record, err := svc.PlaceOrder(context.Background(), *account, *ticker, *side, *qty, *exchange, *currency, strings.TrimSpace(*price))
+	ctx := context.Background()
+	target, err := svc.ResolveAccount(ctx, *account)
+	if err != nil {
+		log.Fatalf("resolve account: %v", err)
+	}
+	switch target.Broker() {
+	case models.BrokerToss:
+		fmt.Fprintf(os.Stderr, "broker=Toss — %s\n", envWarning("real"))
+	case models.BrokerKIS:
+		env := container.KISEnvironment()
+		fmt.Fprintf(os.Stderr, "broker=KIS KIS_ENV=%q — %s\n", env, envWarning(env))
+	default:
+		log.Fatal(target.NotLinkedError())
+	}
+	limitPrice := strings.TrimSpace(*price)
+	orderType := "market"
+	if limitPrice != "" {
+		orderType = "limit @ " + limitPrice
+	}
+
+	if !*yes {
+		fmt.Printf("[DRY RUN] account=%q id=%s ticker=%s side=%s qty=%d exchange=%s currency=%s type=%s\n(rerun with -yes to actually place this order)\n",
+			target.Name, target.ID, *ticker, *side, *qty, *exchange, *currency, orderType)
+		return
+	}
+
+	record, err := svc.PlaceResolvedOrder(ctx, target, *ticker, *side, *qty, *exchange, *currency, limitPrice)
 	if err != nil {
 		log.Fatalf("order not placed: %v", err)
 	}
@@ -92,8 +106,8 @@ func main() {
 
 func envWarning(env string) string {
 	switch env {
-	case "real":
-		return "REAL trading — this places a live order with real money"
+	case "real", "prod":
+		return "REAL trading — execution uses real money"
 	case "demo", "vps", "paper":
 		return "paper/demo trading — this will NOT place a live market order"
 	default:

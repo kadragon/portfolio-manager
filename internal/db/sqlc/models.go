@@ -65,6 +65,8 @@ type OrderExecution struct {
 	RawResponse sql.NullString
 	OrderType   sql.NullString
 	Price       *numeric.Decimal
+	AccountID   *uuidx.UUID
+	AccountName sql.NullString
 	CreatedAt   ktime.Time
 }
 

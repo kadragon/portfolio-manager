@@ -50,4 +50,8 @@ sql:
           - { column: "deposits.id", go_type: *uuid }
           - { column: "stock_prices.id", go_type: *uuid }
           - { column: "order_executions.id", go_type: *uuid }
+          - column: "order_executions.account_id"
+            go_type:
+              <<: *uuid
+              pointer: true
           - { column: "investor_flows.id", go_type: *uuid }

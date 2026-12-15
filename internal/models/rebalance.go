@@ -41,8 +41,10 @@ type OrderIntent struct {
 // ErrOrderOutcomeUnknown indicates the broker may have received the order.
 var ErrOrderOutcomeUnknown = errors.New("order submission outcome unknown")
 
-// OrderExecutionRecord is the persisted form of a KIS order execution.
+// OrderExecutionRecord is the persisted order outcome. Legacy rows have no account identity.
 type OrderExecutionRecord struct {
+	AccountID   *uuidx.UUID
+	AccountName string
 	ID          uuidx.UUID
 	Ticker      string
 	Side        string

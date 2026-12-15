@@ -27,7 +27,7 @@ func NewOrderExecutionRepository(q *sqlc.Queries) *OrderExecutionRepository {
 // orders.
 func (r *OrderExecutionRepository) Create(
 	ctx context.Context,
-	ticker, side string,
+	accountID uuidx.UUID, accountName string, ticker, side string,
 	quantity int,
 	currency, status, message string,
 	exchange string,
@@ -56,6 +56,8 @@ func (r *OrderExecutionRepository) Create(
 
 	row, err := r.q.CreateOrderExecution(ctx, sqlc.CreateOrderExecutionParams{
 		ID:          uuidx.New(),
+		AccountID:   &accountID,
+		AccountName: nullString(&accountName),
 		Ticker:      ticker,
 		Side:        side,
 		Quantity:    int64(quantity),
@@ -122,6 +124,8 @@ func toDomainOrderExecution(row sqlc.OrderExecution) models.OrderExecutionRecord
 
 	return models.OrderExecutionRecord{
 		ID:          row.ID,
+		AccountID:   row.AccountID,
+		AccountName: row.AccountName.String,
 		Ticker:      row.Ticker,
 		Side:        row.Side,
 		Quantity:    int(row.Quantity),

@@ -103,6 +103,8 @@ CREATE TABLE IF NOT EXISTS "order_executions" (
     "raw_response" TEXT,
     "order_type" TEXT,
     "price" DECIMAL(10, 10),
+    "account_id" TEXT,
+    "account_name" TEXT,
     "created_at" DATETIME NOT NULL
 );
 CREATE INDEX IF NOT EXISTS "orderexecutionmodel_created_at" ON "order_executions" ("created_at");
