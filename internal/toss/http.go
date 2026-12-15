@@ -108,7 +108,7 @@ func doDelete[T any](ctx context.Context, c *Client, prefix, path string, header
 }
 
 // responseError marks a missing or unreadable reply after possible transmission.
-// Only order creation translates it into an unknown submission outcome.
+// Order mutations translate it into an unknown outcome.
 type responseError struct{ error }
 
 func (e *responseError) Unwrap() error { return e.error }
@@ -137,6 +137,9 @@ func doRequest[T any](c *Client, prefix string, req *http.Request) (T, error) {
 	}
 	if resp.StatusCode >= 400 {
 		apiErr := parseAPIError(prefix, resp.StatusCode, respBody)
+		if resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusGatewayTimeout {
+			return zero, &responseError{apiErr}
+		}
 		if resp.StatusCode == http.StatusTooManyRequests {
 			return zero, &rateLimitError{error: apiErr, retryAfter: resp.Header.Get("Retry-After")}
 		}

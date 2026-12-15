@@ -74,7 +74,8 @@ func (c *Client) CreateConditionalOrder(ctx context.Context, accountSeq string, 
 		return ConditionalOrderCreateResponse{}, err
 	}
 	headers := map[string]string{"X-Tossinvest-Account": accountSeq}
-	return doPost[ConditionalOrderCreateResponse](ctx, c, "toss conditional order", "/api/v1/conditional-orders", req, headers)
+	resp, err := doPost[ConditionalOrderCreateResponse](ctx, c, "toss conditional order", "/api/v1/conditional-orders", req, headers)
+	return resp, orderMutationError(err, "conditionalOrderId", resp.ConditionalOrderID)
 }
 
 // ModifyConditionalOrder replaces the conditional order identified by
@@ -87,7 +88,8 @@ func (c *Client) ModifyConditionalOrder(ctx context.Context, accountSeq, conditi
 	}
 	headers := map[string]string{"X-Tossinvest-Account": accountSeq}
 	path := "/api/v1/conditional-orders/" + url.PathEscape(conditionalOrderID) + "/modify"
-	return doPost[ConditionalOrderResponse](ctx, c, "toss conditional order modify", path, req, headers)
+	resp, err := doPost[ConditionalOrderResponse](ctx, c, "toss conditional order modify", path, req, headers)
+	return resp, orderMutationError(err, "conditionalOrderId", resp.ConditionalOrderID)
 }
 
 // CancelConditionalOrder cancels the conditional order identified by
@@ -97,7 +99,7 @@ func (c *Client) CancelConditionalOrder(ctx context.Context, accountSeq, conditi
 	headers := map[string]string{"X-Tossinvest-Account": accountSeq}
 	path := "/api/v1/conditional-orders/" + url.PathEscape(conditionalOrderID)
 	_, err := doDelete[struct{}](ctx, c, "toss conditional order cancel", path, headers)
-	return err
+	return orderMutationError(err, "", "")
 }
 
 // validateConditionalOrderLegs enforces the structural rules the API

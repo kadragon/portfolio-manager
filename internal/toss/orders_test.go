@@ -3,6 +3,7 @@ package toss
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -346,5 +347,50 @@ func TestPlaceOrderUsesLimitWhenLimitPriceSet(t *testing.T) {
 	}
 	if orderBody["orderType"] != "LIMIT" || orderBody["price"] != "34760" || orderBody["quantity"] != "3" {
 		t.Fatalf("order body = %v, want LIMIT 3 @ 34760", orderBody)
+	}
+}
+
+func TestOrderMutationOutcomes(t *testing.T) {
+	first := ConditionRequest{OrderSide: "BUY", TriggerPrice: "10"}
+	for _, tc := range []struct {
+		name    string
+		code    int
+		body    string
+		unknown bool
+	}{
+		{"lost", 200, "", true},
+		{"gateway", 504, "Gateway Timeout", true},
+		{"missing ID", 200, `{"result":{"conditionalOrderId":" "}}`, true},
+		{"rejected", 422, `{"error":{"code":"INVALID"}}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := tokenOnlyServer(t, func(w http.ResponseWriter, _ *http.Request) {
+				if tc.body == "" {
+					w.Header().Set("Content-Length", "100")
+				}
+				w.WriteHeader(tc.code)
+				_, _ = io.WriteString(w, tc.body)
+			})
+			defer srv.Close()
+			c := NewClient(srv.Client(), srv.URL, "cid", "secret")
+			check := func(op string, err error) {
+				t.Helper()
+				if err == nil || errors.Is(err, models.ErrOrderOutcomeUnknown) != tc.unknown || (!tc.unknown && !strings.Contains(err.Error(), "INVALID")) {
+					t.Errorf("%s: got %v, want unknown=%v", op, err, tc.unknown)
+				}
+			}
+			ctx := t.Context()
+			_, err := c.CreateConditionalOrder(ctx, "1", ConditionalOrderCreateRequest{Type: "SINGLE", OrderType: "MARKET", First: first})
+			check("create conditional", err)
+			_, err = c.ModifyConditionalOrder(ctx, "1", "id", ConditionalOrderModifyRequest{Type: "SINGLE", OrderType: "MARKET", First: first})
+			check("modify conditional", err)
+			_, err = c.ModifyOrder(ctx, "1", "id", OrderModifyRequest{OrderType: "MARKET", Quantity: "1"})
+			check("modify", err)
+			_, err = c.CancelOrder(ctx, "1", "id")
+			check("cancel", err)
+			if tc.name != "missing ID" {
+				check("cancel conditional", c.CancelConditionalOrder(ctx, "1", "id"))
+			}
+		})
 	}
 }

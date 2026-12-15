@@ -80,6 +80,10 @@ func TestOrderExecutionBrokerReplies(t *testing.T) {
 		code                 int
 		body, want           string
 	}{
+		{"bad gateway", "Toss", "069500", 502, "Bad Gateway", "unconfirmed"},
+		{"timeout", "Toss", "069500", 504, "Gateway Timeout", "unconfirmed"},
+		{"domestic gateway", "KIS", "069500", 502, "Bad Gateway", "unconfirmed"},
+		{"overseas timeout", "KIS", "AAPL", 504, "Gateway Timeout", "unconfirmed"},
 		{"lost", "Toss", "069500", 0, "", "unconfirmed"},
 		{"truncated", "Toss", "069500", 200, "", "unconfirmed"},
 		{"truncated rejection", "Toss", "069500", 403, "", "failed"},

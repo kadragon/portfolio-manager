@@ -2,12 +2,14 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/kadragon/portfolio-manager/internal/container"
 	"github.com/kadragon/portfolio-manager/internal/db"
+	"github.com/kadragon/portfolio-manager/internal/models"
 	"github.com/kadragon/portfolio-manager/internal/numeric"
 	"github.com/kadragon/portfolio-manager/internal/toss"
 )
@@ -292,5 +294,18 @@ func TestResolveTossAccountSeqUUID(t *testing.T) {
 	got, err := resolveTossAccountSeq(ctx, c, selected.ID.String())
 	if err != nil || got != "42" {
 		t.Fatalf("resolve account: got %q, %v", got, err)
+	}
+}
+
+func TestOrderError(t *testing.T) {
+	lost := fmt.Errorf("response: %w", models.ErrOrderOutcomeUnknown)
+	for action, want := range map[string]string{"create-conditional": "conditional order list", "cancel": "Toss order history"} {
+		got := orderError(action, lost).Error()
+		if !strings.Contains(got, want) || !strings.Contains(got, "before retrying") {
+			t.Fatal(got)
+		}
+		if got := orderError(action, context.Canceled); got.Error() != context.Canceled.Error() {
+			t.Fatal(got)
+		}
 	}
 }

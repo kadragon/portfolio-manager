@@ -1,4 +1,4 @@
-// Command rebalance-order places a single market order for one account
+// Command rebalance-order places a single market or limit order for one account
 // (KIS or Toss, whichever the account is linked to) and records the outcome
 // in the order_executions table. It is invoked by the execute-rebalance-plan
 // Claude Code skill, one order at a time, after the user confirms each order
@@ -77,12 +77,15 @@ func main() {
 		log.Fatal(target.NotLinkedError())
 	}
 	limitPrice := strings.TrimSpace(*price)
-	orderType := "market"
-	if limitPrice != "" {
-		orderType = "limit @ " + limitPrice
-	}
-
 	if !*yes {
+		parsed, err := services.ParseLimitPrice(limitPrice)
+		if err != nil {
+			log.Fatal(err)
+		}
+		orderType := "market"
+		if parsed != nil {
+			orderType = "limit @ " + limitPrice
+		}
 		fmt.Printf("[DRY RUN] account=%q id=%s ticker=%s side=%s qty=%d exchange=%s currency=%s type=%s\n(rerun with -yes to actually place this order)\n",
 			target.Name, target.ID, *ticker, *side, *qty, *exchange, *currency, orderType)
 		return

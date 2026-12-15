@@ -24,6 +24,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log"
@@ -160,7 +161,7 @@ func main() {
 		}
 		resp, err := c.TossClient.CreateOrder(ctx, accountSeq, amountReq)
 		if err != nil {
-			log.Fatalf("create amount order: %v", err)
+			log.Fatalf("create amount order: %v", orderError(*action, err))
 		}
 		printJSON(resp)
 
@@ -185,7 +186,7 @@ func main() {
 		}
 		resp, err := c.TossClient.CreateOrder(ctx, accountSeq, amountReq)
 		if err != nil {
-			log.Fatalf("create fractional sell order: %v", err)
+			log.Fatalf("create fractional sell order: %v", orderError(*action, err))
 		}
 		printJSON(resp)
 
@@ -211,7 +212,7 @@ func main() {
 		}
 		resp, err := c.TossClient.ModifyOrder(ctx, accountSeq, *orderID, req)
 		if err != nil {
-			log.Fatalf("modify order: %v", err)
+			log.Fatalf("modify order: %v", orderError(*action, err))
 		}
 		printJSON(resp)
 
@@ -229,7 +230,7 @@ func main() {
 		}
 		resp, err := c.TossClient.CancelOrder(ctx, accountSeq, *orderID)
 		if err != nil {
-			log.Fatalf("cancel order: %v", err)
+			log.Fatalf("cancel order: %v", orderError(*action, err))
 		}
 		printJSON(resp)
 
@@ -251,7 +252,7 @@ func main() {
 		}
 		resp, err := c.TossClient.CreateConditionalOrder(ctx, accountSeq, req)
 		if err != nil {
-			log.Fatalf("create conditional order: %v", err)
+			log.Fatalf("create conditional order: %v", orderError(*action, err))
 		}
 		printJSON(resp)
 
@@ -277,7 +278,7 @@ func main() {
 		}
 		resp, err := c.TossClient.ModifyConditionalOrder(ctx, accountSeq, *conditionalOrderID, req)
 		if err != nil {
-			log.Fatalf("modify conditional order: %v", err)
+			log.Fatalf("modify conditional order: %v", orderError(*action, err))
 		}
 		printJSON(resp)
 
@@ -293,10 +294,20 @@ func main() {
 			return
 		}
 		if err := c.TossClient.CancelConditionalOrder(ctx, accountSeq, *conditionalOrderID); err != nil {
-			log.Fatalf("cancel conditional order: %v", err)
+			log.Fatalf("cancel conditional order: %v", orderError(*action, err))
 		}
 		fmt.Printf("conditional order %s canceled\n", *conditionalOrderID)
 	}
+}
+
+func orderError(action string, err error) error {
+	if !errors.Is(err, models.ErrOrderOutcomeUnknown) {
+		return err
+	}
+	if strings.HasSuffix(action, "-conditional") {
+		return fmt.Errorf("%w; check the Toss conditional order list and order history before retrying", err)
+	}
+	return fmt.Errorf("%w; check Toss order history before retrying", err)
 }
 
 func buildAmountOrderRequest(
