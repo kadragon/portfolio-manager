@@ -54,6 +54,9 @@ without re-reading the full collection. Never guess or fabricate a UUID.
 - Money/quantity fields (`-cash`, `-amount`, `-qty`) are decimal strings — pass `"1234.56"`,
   not a float, and never pre-round what the user gave you.
 - Dates (`-date` on `deposit`) are ISO `YYYY-MM-DD`.
+- `deposit_date` is unique: `deposit add` on a date that already has a row **adds** `-amount` to it
+  (notes joined with " / "). Record a withdrawal as a negative `-amount`. To correct a row, use
+  `deposit update -amount`, not a second `add`.
 - Tickers are case-insensitive on input — `cmd/pm` upper-cases them itself.
 - `account-type` is one of `brokerage|irp|pension|isa`; anything else is rejected.
 - On `account update`, `-kis-account-no`/`-kis-api-key-id`/`-toss-account-seq` reset to null on
