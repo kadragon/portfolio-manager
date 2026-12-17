@@ -97,8 +97,16 @@ func depositAdd(ctx context.Context, c *container.Container, args []string) erro
 	if err != nil {
 		return fmt.Errorf("get deposit by date: %w", err)
 	}
+	// deposit_date is unique, so a second entry on the same day (e.g. a
+	// contribution and a withdrawal) accumulates into the existing row
+	// instead of overwriting it.
 	if existing != nil {
-		updated, err := c.Deposits.Update(ctx, existing.ID, amount, depositDate, notePtr)
+		merged := numeric.Wrap(existing.Amount.Add(amount.Decimal))
+		if notePtr != nil && existing.Note.Valid && existing.Note.String != "" {
+			note = sql.NullString{String: existing.Note.String + " / " + noteStr, Valid: true}
+			notePtr = &note
+		}
+		updated, err := c.Deposits.Update(ctx, existing.ID, merged, depositDate, notePtr)
 		if err != nil {
 			return fmt.Errorf("update deposit: %w", err)
 		}

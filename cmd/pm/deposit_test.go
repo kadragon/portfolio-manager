@@ -79,13 +79,13 @@ func TestDepositAddHappyPath(t *testing.T) {
 	}
 }
 
-func TestDepositAddOnExistingDateUpdates(t *testing.T) {
+func TestDepositAddOnExistingDateAccumulates(t *testing.T) {
 	c := newDepositContainer(t)
 	ctx := context.Background()
-	if err := runDeposit(ctx, c, []string{"add", "-amount", "1000000", "-date", "2026-01-15"}); err != nil {
+	if err := runDeposit(ctx, c, []string{"add", "-amount", "500000", "-date", "2026-01-15", "-note", "pension"}); err != nil {
 		t.Fatalf("first add: %v", err)
 	}
-	if err := runDeposit(ctx, c, []string{"add", "-amount", "2500000", "-date", "2026-01-15", "-note", "corrected"}); err != nil {
+	if err := runDeposit(ctx, c, []string{"add", "-amount", "-1134775", "-date", "2026-01-15", "-note", "withdrawal"}); err != nil {
 		t.Fatalf("second add: %v", err)
 	}
 	deposits, err := c.Deposits.ListAll(ctx)
@@ -93,14 +93,32 @@ func TestDepositAddOnExistingDateUpdates(t *testing.T) {
 		t.Fatalf("ListAll: %v", err)
 	}
 	if len(deposits) != 1 {
-		t.Fatalf("upsert should keep 1 deposit, got %d", len(deposits))
+		t.Fatalf("same-date add should keep 1 deposit, got %d", len(deposits))
 	}
 	d := deposits[0]
-	if d.Amount.String() != "2500000" {
-		t.Errorf("amount = %q, want 2500000", d.Amount.String())
+	if d.Amount.String() != "-634775" {
+		t.Errorf("amount = %q, want -634775", d.Amount.String())
 	}
-	if !d.Note.Valid || d.Note.String != "corrected" {
-		t.Errorf("note = %+v, want valid 'corrected'", d.Note)
+	if !d.Note.Valid || d.Note.String != "pension / withdrawal" {
+		t.Errorf("note = %+v, want valid 'pension / withdrawal'", d.Note)
+	}
+}
+
+func TestDepositAddOnExistingDateKeepsNoteWhenNoneGiven(t *testing.T) {
+	c := newDepositContainer(t)
+	ctx := context.Background()
+	if err := runDeposit(ctx, c, []string{"add", "-amount", "1000", "-date", "2026-01-15", "-note", "keep"}); err != nil {
+		t.Fatalf("first add: %v", err)
+	}
+	if err := runDeposit(ctx, c, []string{"add", "-amount", "500", "-date", "2026-01-15"}); err != nil {
+		t.Fatalf("second add: %v", err)
+	}
+	d, _ := c.Deposits.GetByID(ctx, firstDepositID(ctx, t, c))
+	if d.Amount.String() != "1500" {
+		t.Errorf("amount = %q, want 1500", d.Amount.String())
+	}
+	if !d.Note.Valid || d.Note.String != "keep" {
+		t.Errorf("note = %+v, want valid 'keep'", d.Note)
 	}
 }
 
