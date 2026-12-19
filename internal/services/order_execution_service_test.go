@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/kadragon/portfolio-manager/internal/models"
-	"github.com/kadragon/portfolio-manager/internal/numeric"
 	"github.com/kadragon/portfolio-manager/internal/uuidx"
 )
 
@@ -20,37 +19,18 @@ func (f *fakeAccountLister) ListAll(ctx context.Context) ([]models.Account, erro
 	return f.accounts, f.err
 }
 
-type executionCall struct {
-	ticker, side, currency, status, message, exchange, orderType string
-	quantity                                                     int
-	price                                                        *numeric.Decimal
-	rawResponse                                                  map[string]any
-}
-
 type fakeExecutionRecorder struct {
-	calls []executionCall
+	calls []models.OrderExecutionRecord
 	err   error
 }
 
-func (f *fakeExecutionRecorder) Create(
-	ctx context.Context,
-	accountID uuidx.UUID, accountName string, ticker, side string,
-	quantity int,
-	currency, status, message string,
-	exchange string,
-	orderType string,
-	price *numeric.Decimal,
-	rawResponse map[string]any,
-) (models.OrderExecutionRecord, error) {
+func (f *fakeExecutionRecorder) Create(_ context.Context, record models.OrderExecutionRecord) (models.OrderExecutionRecord, error) {
 	if f.err != nil {
 		return models.OrderExecutionRecord{}, f.err
 	}
-	f.calls = append(f.calls, executionCall{ticker, side, currency, status, message, exchange, orderType, quantity, price, rawResponse})
-	return models.OrderExecutionRecord{
-		ID: uuidx.New(), AccountID: &accountID, AccountName: accountName, Ticker: ticker, Side: side, Quantity: quantity,
-		Currency: currency, Exchange: exchange, Status: status, Message: message,
-		OrderType: orderType, Price: price, RawResponse: rawResponse,
-	}, nil
+	f.calls = append(f.calls, record)
+	record.ID = uuidx.New()
+	return record, nil
 }
 
 type fakeKISOrderClient struct {
@@ -155,7 +135,7 @@ func TestOrderExecutionService_PlaceOrder_NormalizesTickerCase(t *testing.T) {
 	if toss.calledIntent.Ticker != "AAPL" {
 		t.Errorf("toss intent ticker = %q, want AAPL", toss.calledIntent.Ticker)
 	}
-	if len(executions.calls) != 1 || executions.calls[0].ticker != "AAPL" {
+	if len(executions.calls) != 1 || executions.calls[0].Ticker != "AAPL" {
 		t.Fatalf("recorded execution ticker not normalized: %+v", executions.calls)
 	}
 }
@@ -330,11 +310,11 @@ func TestOrderExecutionService_PlaceOrder_LimitPriceReachesKIS(t *testing.T) {
 		t.Fatalf("expected 1 execution recorded, got %d", len(executions.calls))
 	}
 	call := executions.calls[0]
-	if call.orderType != "limit" {
-		t.Errorf("recorded order_type = %q, want limit", call.orderType)
+	if call.OrderType != "limit" {
+		t.Errorf("recorded order_type = %q, want limit", call.OrderType)
 	}
-	if call.price == nil || call.price.String() != "27470" {
-		t.Errorf("recorded price = %v, want 27470", call.price)
+	if call.Price == nil || call.Price.String() != "27470" {
+		t.Errorf("recorded price = %v, want 27470", call.Price)
 	}
 	if record.OrderType != "limit" || record.Price == nil {
 		t.Errorf("returned record order_type/price = %q/%v, want limit/27470", record.OrderType, record.Price)
@@ -357,11 +337,11 @@ func TestOrderExecutionService_PlaceOrder_MarketOrderPersistsType(t *testing.T) 
 		t.Fatalf("expected 1 execution recorded, got %d", len(executions.calls))
 	}
 	call := executions.calls[0]
-	if call.orderType != "market" {
-		t.Errorf("recorded order_type = %q, want market", call.orderType)
+	if call.OrderType != "market" {
+		t.Errorf("recorded order_type = %q, want market", call.OrderType)
 	}
-	if call.price != nil {
-		t.Errorf("recorded price = %v, want nil for market order", call.price)
+	if call.Price != nil {
+		t.Errorf("recorded price = %v, want nil for market order", call.Price)
 	}
 	if record.OrderType != "market" || record.Price != nil {
 		t.Errorf("returned record order_type/price = %q/%v, want market/nil", record.OrderType, record.Price)
