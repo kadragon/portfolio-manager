@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/kadragon/portfolio-manager/internal/db"
+	"github.com/kadragon/portfolio-manager/internal/models"
 	"github.com/kadragon/portfolio-manager/internal/numeric"
 	"github.com/kadragon/portfolio-manager/internal/repositories"
 	"github.com/kadragon/portfolio-manager/internal/uuidx"
@@ -23,10 +24,14 @@ func newOrderExecRepo(t *testing.T) *repositories.OrderExecutionRepository {
 func TestOrderExecutionCreate(t *testing.T) {
 	r := newOrderExecRepo(t)
 	ctx := context.Background()
+	id := uuidx.New()
 
 	limitPrice := numeric.FromInt(74000)
-	rec, err := r.Create(ctx, uuidx.New(), "Savings", "005930", "buy", 10, "KRW", "filled", "ok", "KRX",
-		"limit", &limitPrice, map[string]any{"rt_cd": "0"})
+	rec, err := r.Create(ctx, models.OrderExecutionRecord{
+		AccountID: &id, AccountName: "Savings", Ticker: "005930", Side: "buy",
+		Quantity: 10, Currency: "KRW", Status: "filled", Message: "ok",
+		Exchange: "KRX", OrderType: "limit", Price: &limitPrice, RawResponse: map[string]any{"rt_cd": "0"},
+	})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -51,9 +56,13 @@ func TestOrderExecutionCreate(t *testing.T) {
 func TestOrderExecutionCreateMarketOrder(t *testing.T) {
 	r := newOrderExecRepo(t)
 	ctx := context.Background()
+	id := uuidx.New()
 
-	rec, err := r.Create(ctx, uuidx.New(), "Savings", "AAPL", "buy", 1, "USD", "filled", "ok", "NASD",
-		"market", nil, nil)
+	rec, err := r.Create(ctx, models.OrderExecutionRecord{
+		AccountID: &id, AccountName: "Savings", Ticker: "AAPL", Side: "buy",
+		Quantity: 1, Currency: "USD", Status: "filled", Message: "ok",
+		Exchange: "NASD", OrderType: "market",
+	})
 	if err != nil {
 		t.Fatalf("Create: %v", err)
 	}
@@ -77,9 +86,14 @@ func TestOrderExecutionCreateMarketOrder(t *testing.T) {
 func TestOrderExecutionListRecent(t *testing.T) {
 	r := newOrderExecRepo(t)
 	ctx := context.Background()
+	id := uuidx.New()
 
 	for i := 0; i < 3; i++ {
-		_, err := r.Create(ctx, uuidx.New(), "Savings", "AAPL", "sell", i+1, "USD", "filled", "", "NASD", "market", nil, nil)
+		_, err := r.Create(ctx, models.OrderExecutionRecord{
+			AccountID: &id, AccountName: "Savings", Ticker: "AAPL", Side: "sell",
+			Quantity: i + 1, Currency: "USD", Status: "filled", Exchange: "NASD",
+			OrderType: "market",
+		})
 		if err != nil {
 			t.Fatalf("Create[%d]: %v", i, err)
 		}
@@ -108,10 +122,19 @@ func TestOrderExecutionListRecentEmpty(t *testing.T) {
 func TestOrderExecutionListFilters(t *testing.T) {
 	r := newOrderExecRepo(t)
 	ctx := context.Background()
-	if _, err := r.Create(ctx, uuidx.New(), "Savings", "AAPL", "buy", 1, "USD", "filled", "ok", "NASD", "market", nil, nil); err != nil {
+	id := uuidx.New()
+	if _, err := r.Create(ctx, models.OrderExecutionRecord{
+		AccountID: &id, AccountName: "Savings", Ticker: "AAPL", Side: "buy",
+		Quantity: 1, Currency: "USD", Status: "filled", Message: "ok",
+		Exchange: "NASD", OrderType: "market",
+	}); err != nil {
 		t.Fatalf("Create filled: %v", err)
 	}
-	if _, err := r.Create(ctx, uuidx.New(), "Savings", "005930", "sell", 2, "KRW", "failed", "rejected", "KRX", "market", nil, nil); err != nil {
+	if _, err := r.Create(ctx, models.OrderExecutionRecord{
+		AccountID: &id, AccountName: "Savings", Ticker: "005930", Side: "sell",
+		Quantity: 2, Currency: "KRW", Status: "failed", Message: "rejected",
+		Exchange: "KRX", OrderType: "market",
+	}); err != nil {
 		t.Fatalf("Create failed: %v", err)
 	}
 

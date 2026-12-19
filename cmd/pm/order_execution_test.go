@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/kadragon/portfolio-manager/internal/models"
 	"github.com/kadragon/portfolio-manager/internal/numeric"
 	"github.com/kadragon/portfolio-manager/internal/uuidx"
 )
@@ -14,11 +15,19 @@ func TestOrderExecutionList(t *testing.T) {
 	ctx := context.Background()
 	c := newAccountContainer(t)
 	id := uuidx.New()
-	if _, err := c.OrderExecutions.Create(ctx, id, "Savings", "AAPL", "buy", 1, "USD", "filled", "ok", "NASD", "market", nil, nil); err != nil {
+	if _, err := c.OrderExecutions.Create(ctx, models.OrderExecutionRecord{
+		AccountID: &id, AccountName: "Savings", Ticker: "AAPL", Side: "buy",
+		Quantity: 1, Currency: "USD", Status: "filled", Message: "ok",
+		Exchange: "NASD", OrderType: "market",
+	}); err != nil {
 		t.Fatalf("Create filled: %v", err)
 	}
 	limitPrice := numeric.FromInt(70000)
-	if _, err := c.OrderExecutions.Create(ctx, id, "Savings", "005930", "sell", 2, "KRW", "failed", "rejected", "KRX", "limit", &limitPrice, map[string]any{"account": "sensitive"}); err != nil {
+	if _, err := c.OrderExecutions.Create(ctx, models.OrderExecutionRecord{
+		AccountID: &id, AccountName: "Savings", Ticker: "005930", Side: "sell",
+		Quantity: 2, Currency: "KRW", Status: "failed", Message: "rejected",
+		Exchange: "KRX", OrderType: "limit", Price: &limitPrice, RawResponse: map[string]any{"account": "sensitive"},
+	}); err != nil {
 		t.Fatalf("Create failed: %v", err)
 	}
 

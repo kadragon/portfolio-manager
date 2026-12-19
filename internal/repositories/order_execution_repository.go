@@ -8,7 +8,6 @@ import (
 	"github.com/kadragon/portfolio-manager/internal/db/sqlc"
 	"github.com/kadragon/portfolio-manager/internal/ktime"
 	"github.com/kadragon/portfolio-manager/internal/models"
-	"github.com/kadragon/portfolio-manager/internal/numeric"
 	"github.com/kadragon/portfolio-manager/internal/uuidx"
 )
 
@@ -22,32 +21,21 @@ func NewOrderExecutionRepository(q *sqlc.Queries) *OrderExecutionRepository {
 	return &OrderExecutionRepository{q: q}
 }
 
-// Create inserts a new order execution record. orderType is "limit" or
-// "market" (empty stored as NULL); price is the limit price, nil for market
-// orders.
-func (r *OrderExecutionRepository) Create(
-	ctx context.Context,
-	accountID uuidx.UUID, accountName string, ticker, side string,
-	quantity int,
-	currency, status, message string,
-	exchange string,
-	orderType string,
-	price *numeric.Decimal,
-	rawResponse map[string]any,
-) (models.OrderExecutionRecord, error) {
+// Create assigns an ID and timestamp and stores the order outcome.
+func (r *OrderExecutionRepository) Create(ctx context.Context, record models.OrderExecutionRecord) (models.OrderExecutionRecord, error) {
 	var exch sql.NullString
-	if exchange != "" {
-		exch = sql.NullString{String: exchange, Valid: true}
+	if record.Exchange != "" {
+		exch = sql.NullString{String: record.Exchange, Valid: true}
 	}
 
 	var ordType sql.NullString
-	if orderType != "" {
-		ordType = sql.NullString{String: orderType, Valid: true}
+	if record.OrderType != "" {
+		ordType = sql.NullString{String: record.OrderType, Valid: true}
 	}
 
 	var rawJSON sql.NullString
-	if rawResponse != nil {
-		b, err := json.Marshal(rawResponse)
+	if record.RawResponse != nil {
+		b, err := json.Marshal(record.RawResponse)
 		if err != nil {
 			return models.OrderExecutionRecord{}, err
 		}
@@ -56,17 +44,17 @@ func (r *OrderExecutionRepository) Create(
 
 	row, err := r.q.CreateOrderExecution(ctx, sqlc.CreateOrderExecutionParams{
 		ID:          uuidx.New(),
-		AccountID:   &accountID,
-		AccountName: nullString(&accountName),
-		Ticker:      ticker,
-		Side:        side,
-		Quantity:    int64(quantity),
-		Currency:    currency,
+		AccountID:   record.AccountID,
+		AccountName: nullString(&record.AccountName),
+		Ticker:      record.Ticker,
+		Side:        record.Side,
+		Quantity:    int64(record.Quantity),
+		Currency:    record.Currency,
 		Exchange:    exch,
-		Status:      status,
-		Message:     message,
+		Status:      record.Status,
+		Message:     record.Message,
 		OrderType:   ordType,
-		Price:       price,
+		Price:       record.Price,
 		RawResponse: rawJSON,
 		CreatedAt:   ktime.Now(),
 	})
