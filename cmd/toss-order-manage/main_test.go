@@ -341,3 +341,30 @@ func TestBuildModifyRequestRejectsInvalidPrice(t *testing.T) {
 		}
 	}
 }
+
+func TestConditionalPreviewLegs(t *testing.T) {
+	for _, action := range []string{"create-conditional", "modify-conditional"} {
+		t.Run(action, func(t *testing.T) {
+			first := toss.ConditionRequest{OrderSide: "SELL", TriggerPrice: "100"}
+			validate := func(group string, second *toss.ConditionRequest) error {
+				return validateAction(action, "", "id", " limit ", "1", "ABC", group, "2030-01-01", first, second)
+			}
+			err := validate("SINGLE", nil)
+			if err == nil || !strings.Contains(err.Error(), "first.orderPrice") {
+				t.Fatalf("missing limit price: got %v", err)
+			}
+			first.OrderPrice = "99"
+			if err := validate("SINGLE", nil); err != nil {
+				t.Fatal(err)
+			}
+			second := &toss.ConditionRequest{OrderSide: "SELL", TriggerPrice: "90"}
+			if err := validate("OCO", second); err == nil || !strings.Contains(err.Error(), "second.orderPrice") {
+				t.Fatalf("missing second limit price: got %v", err)
+			}
+			second.OrderPrice = "89"
+			if err := validate("OCO", second); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}

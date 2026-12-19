@@ -94,6 +94,11 @@ func main() {
 		fail("-account is required")
 	}
 
+	first := toss.ConditionRequest{
+		OrderSide:    strings.ToUpper(strings.TrimSpace(*firstSide)),
+		TriggerPrice: strings.TrimSpace(*firstTriggerPrice),
+		OrderPrice:   strings.TrimSpace(*firstOrderPrice),
+	}
 	second := buildSecondLeg(*secondSide, *secondTriggerPrice, *secondOrderPrice)
 	var amountReq toss.OrderCreateRequest
 	var validationErr error
@@ -110,7 +115,7 @@ func main() {
 		amountReq, validationErr = buildFractionalSellRequest(*symbol, *quantity, *clientOrderID, *confirmHighValueOrder)
 	default:
 		validationErr = validateAction(*action, *orderID, *conditionalOrderID, *orderType, *quantity, *symbol, *condType,
-			*expireDate, *firstSide, *firstTriggerPrice, second)
+			*expireDate, first, second)
 	}
 	if validationErr != nil {
 		fmt.Fprintln(os.Stderr, validationErr)
@@ -142,12 +147,6 @@ func main() {
 		if err := validateAmountOrderStock(stocks, amountReq.Symbol); err != nil {
 			log.Fatalf("validate amount-order stock: %v", err)
 		}
-	}
-
-	first := toss.ConditionRequest{
-		OrderSide:    strings.ToUpper(strings.TrimSpace(*firstSide)),
-		TriggerPrice: strings.TrimSpace(*firstTriggerPrice),
-		OrderPrice:   strings.TrimSpace(*firstOrderPrice),
 	}
 
 	switch *action {
@@ -446,7 +445,7 @@ func applyCreateConditionalDefaults(action, condType, orderType, expireDate stri
 	if strings.TrimSpace(orderType) == "" {
 		switch strings.ToUpper(strings.TrimSpace(condType)) {
 		case "OCO", "OTO":
-			// validateConditionalOrderLegs requires LIMIT for OCO/OTO groups.
+			// ValidateConditionalOrderLegs requires LIMIT for OCO/OTO groups.
 			orderType = "LIMIT"
 		default:
 			orderType = "MARKET"
@@ -472,16 +471,10 @@ func buildSecondLeg(side, triggerPrice, orderPrice string) *toss.ConditionReques
 	}
 }
 
-// validateAction checks the required flags for the given action are present,
-// giving a clear local usage error before touching the container or the
-// Toss API. This mirrors (but is deliberately thinner than) the client's own
-// structural validation in internal/toss/conditional_orders.go
-// (validateConditionalOrderLegs) — that function is still the source of
-// truth for leg-shape rules (SINGLE/OCO/OTO side and orderType constraints);
-// this just catches missing-flag typos early.
+// validateAction checks flags and conditional legs before any account lookup.
 func validateAction(
 	action, orderID, conditionalOrderID, orderType, quantity, symbol, condType,
-	expireDate, firstSide, firstTriggerPrice string, second *toss.ConditionRequest,
+	expireDate string, first toss.ConditionRequest, second *toss.ConditionRequest,
 ) error {
 	switch action {
 	case "modify":
@@ -515,21 +508,14 @@ func validateAction(
 		if strings.TrimSpace(expireDate) == "" {
 			return fmt.Errorf("-expire-date is required")
 		}
-		if strings.TrimSpace(firstSide) == "" {
+		if first.OrderSide == "" {
 			return fmt.Errorf("-first-side is required")
 		}
-		if strings.TrimSpace(firstTriggerPrice) == "" {
+		if first.TriggerPrice == "" {
 			return fmt.Errorf("-first-trigger-price is required")
 		}
-		switch normType {
-		case "SINGLE":
-			if second != nil {
-				return fmt.Errorf("-type SINGLE must not set any -second-* flags")
-			}
-		case "OCO", "OTO":
-			if second == nil {
-				return fmt.Errorf("-type %s requires -second-side, -second-trigger-price (and -second-order-price for LIMIT)", normType)
-			}
+		if err := toss.ValidateConditionalOrderLegs(normType, strings.ToUpper(strings.TrimSpace(orderType)), first, second); err != nil {
+			return fmt.Errorf("%s: %w", action, err)
 		}
 	case "cancel-conditional":
 		if strings.TrimSpace(conditionalOrderID) == "" {

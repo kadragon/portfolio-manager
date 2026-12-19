@@ -259,7 +259,7 @@ func TestModifyConditionalOrderHTTPError(t *testing.T) {
 
 // TestModifyConditionalOrderValidatesLegs covers a review finding (confirmed
 // independently by two reviewers): unlike CreateConditionalOrder,
-// ModifyConditionalOrder never called validateConditionalOrderLegs, so an
+// ModifyConditionalOrder never called ValidateConditionalOrderLegs, so an
 // invalid leg-side/orderType combination (e.g. OCO with a BUY leg) went
 // straight to the live API instead of failing locally.
 func TestModifyConditionalOrderValidatesLegs(t *testing.T) {
@@ -284,13 +284,13 @@ func TestModifyConditionalOrderValidatesLegs(t *testing.T) {
 func TestValidateConditionalOrderLegsRequiresPrices(t *testing.T) {
 	valid := ConditionRequest{OrderSide: "SELL", TriggerPrice: "100", OrderPrice: "100"}
 
-	if err := validateConditionalOrderLegs("SINGLE", "LIMIT", ConditionRequest{OrderSide: "SELL", TriggerPrice: "100"}, nil); err == nil {
+	if err := ValidateConditionalOrderLegs("SINGLE", "LIMIT", ConditionRequest{OrderSide: "SELL", TriggerPrice: "100"}, nil); err == nil {
 		t.Fatal("expected error: LIMIT requires first.orderPrice")
 	}
-	if err := validateConditionalOrderLegs("SINGLE", "MARKET", ConditionRequest{OrderSide: "SELL"}, nil); err == nil {
+	if err := ValidateConditionalOrderLegs("SINGLE", "MARKET", ConditionRequest{OrderSide: "SELL"}, nil); err == nil {
 		t.Fatal("expected error: triggerPrice always required")
 	}
-	if err := validateConditionalOrderLegs("OCO", "LIMIT", valid,
+	if err := ValidateConditionalOrderLegs("OCO", "LIMIT", valid,
 		&ConditionRequest{OrderSide: "SELL", TriggerPrice: "90"}); err == nil {
 		t.Fatal("expected error: LIMIT requires second.orderPrice")
 	}
