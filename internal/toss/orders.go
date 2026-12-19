@@ -101,10 +101,10 @@ type OrderOperationResponse struct {
 	OrderID string `json:"orderId"`
 }
 
-// validate enforces the same LIMIT/MARKET price rule as
+// Validate enforces the same LIMIT/MARKET price rule as
 // OrderCreateRequest.validate: Price is required for LIMIT and forbidden for
-// MARKET.
-func (r OrderModifyRequest) validate() error {
+// MARKET. Exported so callers can reject a request before previewing it.
+func (r OrderModifyRequest) Validate() error {
 	hasPrice := strings.TrimSpace(r.Price) != ""
 	switch r.OrderType {
 	case "MARKET":
@@ -121,7 +121,7 @@ func (r OrderModifyRequest) validate() error {
 
 // ModifyOrder amends the price and/or quantity of an existing order.
 func (c *Client) ModifyOrder(ctx context.Context, accountSeq, orderID string, req OrderModifyRequest) (OrderOperationResponse, error) {
-	if err := req.validate(); err != nil {
+	if err := req.Validate(); err != nil {
 		return OrderOperationResponse{}, err
 	}
 	headers := map[string]string{"X-Tossinvest-Account": accountSeq}

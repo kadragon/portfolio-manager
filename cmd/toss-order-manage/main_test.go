@@ -309,3 +309,35 @@ func TestOrderError(t *testing.T) {
 		}
 	}
 }
+
+func TestBuildModifyRequest(t *testing.T) {
+	limit, err := buildModifyRequest(" limit ", " 3 ", " 101.5 ", true)
+	if err != nil {
+		t.Fatalf("LIMIT with price: %v", err)
+	}
+	if limit.OrderType != "LIMIT" || limit.Quantity != "3" || limit.Price != "101.5" || !limit.ConfirmHighValueOrder {
+		t.Fatalf("LIMIT request = %+v", limit)
+	}
+	market, err := buildModifyRequest("MARKET", "2", "", false)
+	if err != nil {
+		t.Fatalf("MARKET without price: %v", err)
+	}
+	if market.OrderType != "MARKET" || market.Price != "" {
+		t.Fatalf("MARKET request = %+v", market)
+	}
+}
+
+// The dry-run preview used to show a proposed change that only failed
+// validation after -yes; it must reject the same price rule up front.
+func TestBuildModifyRequestRejectsInvalidPrice(t *testing.T) {
+	cases := []struct{ name, orderType, price string }{
+		{"LIMIT without price", "LIMIT", ""},
+		{"LIMIT with blank price", "LIMIT", "  "},
+		{"MARKET with price", "MARKET", "100"},
+	}
+	for _, tc := range cases {
+		if _, err := buildModifyRequest(tc.orderType, "1", tc.price, false); err == nil {
+			t.Errorf("%s: expected error", tc.name)
+		}
+	}
+}
