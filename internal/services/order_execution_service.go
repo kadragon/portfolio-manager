@@ -35,16 +35,7 @@ type orderAccountLister interface {
 }
 
 type orderExecutionRecorder interface {
-	Create(
-		ctx context.Context,
-		accountID uuidx.UUID, accountName string, ticker, side string,
-		quantity int,
-		currency, status, message string,
-		exchange string,
-		orderType string,
-		price *numeric.Decimal,
-		rawResponse map[string]any,
-	) (models.OrderExecutionRecord, error)
+	Create(ctx context.Context, record models.OrderExecutionRecord) (models.OrderExecutionRecord, error)
 }
 
 // OrderExecutionService places a rebalance order for a named account, routing
@@ -98,45 +89,67 @@ func (s *OrderExecutionService) PlaceOrder(
 		return models.OrderExecutionRecord{}, err
 	}
 
-	return s.PlaceResolvedOrder(ctx, account, ticker, side, quantity, exchange, currency, price)
-}
-
-// ParseLimitPrice returns nil for a market order and a positive price for a limit order.
-func ParseLimitPrice(price string) (*numeric.Decimal, error) {
-	price = strings.TrimSpace(price)
-	if price == "" {
-		return nil, nil
-	}
-	p, err := numeric.FromString(price)
-	if err != nil {
-		return nil, fmt.Errorf("price must be a valid number, got %q", price)
-	}
-	if !p.IsPositive() {
-		return nil, fmt.Errorf("price must be positive, got %q", price)
-	}
-	return &p, nil
-}
-
-// PlaceResolvedOrder executes against the same account shown in the CLI banner.
-func (s *OrderExecutionService) PlaceResolvedOrder(ctx context.Context, account models.Account, ticker, side string, quantity int, exchange, currency, price string) (models.OrderExecutionRecord, error) {
-	side = strings.ToLower(strings.TrimSpace(side))
-	if side != "buy" && side != "sell" {
-		return models.OrderExecutionRecord{}, fmt.Errorf("side must be buy or sell, got %q", side)
-	}
-	ticker = strings.ToUpper(strings.TrimSpace(ticker))
-	if quantity <= 0 {
-		return models.OrderExecutionRecord{}, fmt.Errorf("quantity must be positive, got %d", quantity)
-	}
-	price = strings.TrimSpace(price)
-	priceDec, err := ParseLimitPrice(price)
+	order, err := PrepareOrder(ticker, side, quantity, exchange, currency, price)
 	if err != nil {
 		return models.OrderExecutionRecord{}, err
 	}
-	orderType := "market"
-	if priceDec != nil {
-		orderType = "limit"
-	}
+	return s.PlaceResolvedOrder(ctx, account, order)
+}
 
+// ValidateOrderSideAndQuantity also supports CLI usage checks before account lookup.
+func ValidateOrderSideAndQuantity(side string, quantity int) (string, error) {
+	side = strings.ToLower(strings.TrimSpace(side))
+	if side != "buy" && side != "sell" {
+		return "", fmt.Errorf("side must be buy or sell, got %q", side)
+	}
+	if quantity <= 0 {
+		return "", fmt.Errorf("quantity must be positive, got %d", quantity)
+	}
+	return side, nil
+}
+
+// PreparedOrder keeps the original price precision for preview and submission.
+type PreparedOrder struct {
+	record     models.OrderExecutionRecord
+	limitPrice string
+}
+
+// PrepareOrder validates the same inputs for preview and execution without broker I/O.
+func PrepareOrder(ticker, side string, quantity int, exchange, currency, price string) (PreparedOrder, error) {
+	side, err := ValidateOrderSideAndQuantity(side, quantity)
+	if err != nil {
+		return PreparedOrder{}, err
+	}
+	record := models.OrderExecutionRecord{
+		Ticker: strings.ToUpper(strings.TrimSpace(ticker)), Side: side, Quantity: quantity,
+		Currency: currency, Exchange: exchange, OrderType: "market",
+	}
+	price = strings.TrimSpace(price)
+	if price != "" {
+		value, err := numeric.FromString(price)
+		if err != nil {
+			return PreparedOrder{}, fmt.Errorf("price must be a valid number, got %q", price)
+		}
+		if !value.IsPositive() {
+			return PreparedOrder{}, fmt.Errorf("price must be positive, got %q", price)
+		}
+		record.OrderType, record.Price = "limit", &value
+	}
+	return PreparedOrder{record: record, limitPrice: price}, nil
+}
+
+// PreviewType includes the submitted limit price when present.
+func (o PreparedOrder) PreviewType() string {
+	if o.record.Price != nil {
+		return o.record.OrderType + " @ " + o.limitPrice
+	}
+	return o.record.OrderType
+}
+
+// PlaceResolvedOrder executes against the same account shown in the CLI banner.
+func (s *OrderExecutionService) PlaceResolvedOrder(ctx context.Context, account models.Account, order PreparedOrder) (models.OrderExecutionRecord, error) {
+	record := order.record
+	record.AccountID, record.AccountName = &account.ID, account.Name
 	var raw map[string]any
 	var placeErr error
 
@@ -150,8 +163,8 @@ func (s *OrderExecutionService) PlaceResolvedOrder(ctx context.Context, account 
 			return models.OrderExecutionRecord{}, serr
 		}
 		raw, placeErr = s.toss.PlaceOrder(ctx, seq, models.OrderIntent{
-			Ticker: ticker, Side: side, Quantity: quantity, Currency: currency,
-			AccountID: account.ID, AccountName: account.Name, LimitPrice: price,
+			Ticker: record.Ticker, Side: record.Side, Quantity: record.Quantity, Currency: record.Currency,
+			AccountID: account.ID, AccountName: account.Name, LimitPrice: order.limitPrice,
 		})
 
 	case models.BrokerKIS:
@@ -163,7 +176,7 @@ func (s *OrderExecutionService) PlaceResolvedOrder(ctx context.Context, account 
 		if ferr != nil {
 			return models.OrderExecutionRecord{}, ferr
 		}
-		raw, placeErr = client.PlaceOrder(ctx, ticker, side, quantity, exchange, price)
+		raw, placeErr = client.PlaceOrder(ctx, record.Ticker, record.Side, record.Quantity, record.Exchange, order.limitPrice)
 
 	default:
 		return models.OrderExecutionRecord{}, account.NotLinkedError()
@@ -176,7 +189,8 @@ func (s *OrderExecutionService) PlaceResolvedOrder(ctx context.Context, account 
 		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 	}
-	record, cerr := s.executions.Create(ctx, account.ID, account.Name, ticker, side, quantity, currency, status, message, exchange, orderType, priceDec, raw)
+	record.Status, record.Message, record.RawResponse = status, message, raw
+	saved, cerr := s.executions.Create(ctx, record)
 	if cerr != nil {
 		// The order attempt itself (status/message) already happened and must not
 		// be lost or mistaken for "never attempted" — a caller that saw a bare
@@ -184,16 +198,11 @@ func (s *OrderExecutionService) PlaceResolvedOrder(ctx context.Context, account 
 		// succeeded. Surface the real outcome with a synthetic, unpersisted
 		// record instead, and no error, so it's reported exactly like any other
 		// result.
-		return models.OrderExecutionRecord{
-			ID: uuidx.New(), AccountID: &account.ID, AccountName: account.Name, Ticker: ticker, Side: side, Quantity: quantity,
-			Currency: currency, Exchange: exchange, Status: status,
-			OrderType:   orderType,
-			Price:       priceDec,
-			Message:     fmt.Sprintf("%s (WARNING: execution record was NOT persisted: %v)", message, cerr),
-			RawResponse: raw,
-		}, nil
+		record.ID = uuidx.New()
+		record.Message = fmt.Sprintf("%s (WARNING: execution record was NOT persisted: %v)", message, cerr)
+		return record, nil
 	}
-	return record, nil
+	return saved, nil
 }
 
 // ResolveAccount rejects ambiguous UUID and name matches.

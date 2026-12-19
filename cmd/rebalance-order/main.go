@@ -14,7 +14,6 @@ import (
 	"fmt"
 	"log"
 	"os"
-	"strings"
 
 	"github.com/kadragon/portfolio-manager/internal/container"
 	"github.com/kadragon/portfolio-manager/internal/models"
@@ -32,8 +31,8 @@ func main() {
 	yes := flag.Bool("yes", false, "actually place the order; without this flag, only prints a dry-run preview")
 	flag.Parse()
 
-	normSide := strings.ToLower(strings.TrimSpace(*side))
-	if *account == "" || *ticker == "" || *qty <= 0 || (normSide != "buy" && normSide != "sell") {
+	_, usageErr := services.ValidateOrderSideAndQuantity(*side, *qty)
+	if *account == "" || *ticker == "" || usageErr != nil {
 		fmt.Fprintln(os.Stderr, "usage: rebalance-order -account NAME_OR_UUID -ticker TICKER -side buy|sell -qty N [-exchange NASD] [-currency KRW] [-yes]")
 		os.Exit(2)
 	}
@@ -76,22 +75,20 @@ func main() {
 	default:
 		log.Fatal(target.NotLinkedError())
 	}
-	limitPrice := strings.TrimSpace(*price)
+	order, err := services.PrepareOrder(*ticker, *side, *qty, *exchange, *currency, *price)
+	if err != nil {
+		if *yes {
+			log.Fatalf("order not placed: %v", err)
+		}
+		log.Fatal(err)
+	}
 	if !*yes {
-		parsed, err := services.ParseLimitPrice(limitPrice)
-		if err != nil {
-			log.Fatal(err)
-		}
-		orderType := "market"
-		if parsed != nil {
-			orderType = "limit @ " + limitPrice
-		}
 		fmt.Printf("[DRY RUN] account=%q id=%s ticker=%s side=%s qty=%d exchange=%s currency=%s type=%s\n(rerun with -yes to actually place this order)\n",
-			target.Name, target.ID, *ticker, *side, *qty, *exchange, *currency, orderType)
+			target.Name, target.ID, *ticker, *side, *qty, *exchange, *currency, order.PreviewType())
 		return
 	}
 
-	record, err := svc.PlaceResolvedOrder(ctx, target, *ticker, *side, *qty, *exchange, *currency, limitPrice)
+	record, err := svc.PlaceResolvedOrder(ctx, target, order)
 	if err != nil {
 		log.Fatalf("order not placed: %v", err)
 	}

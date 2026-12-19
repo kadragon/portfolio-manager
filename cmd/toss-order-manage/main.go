@@ -100,19 +100,14 @@ func main() {
 		OrderPrice:   strings.TrimSpace(*firstOrderPrice),
 	}
 	second := buildSecondLeg(*secondSide, *secondTriggerPrice, *secondOrderPrice)
-	var amountReq toss.OrderCreateRequest
+	var marketReq toss.OrderCreateRequest
 	var validationErr error
 	switch *action {
-	case "create-amount":
-		amountReq, validationErr = buildAmountOrderRequest(
-			*symbol,
-			*side,
-			*orderAmount,
-			*clientOrderID,
-			*confirmHighValueOrder,
-		)
-	case "create-fractional-sell":
-		amountReq, validationErr = buildFractionalSellRequest(*symbol, *quantity, *clientOrderID, *confirmHighValueOrder)
+	case "create-amount", "create-fractional-sell":
+		marketReq, validationErr = buildMarketOrderRequest(*action, toss.OrderCreateRequest{
+			Symbol: *symbol, Side: *side, OrderAmount: *orderAmount, Quantity: *quantity,
+			ClientOrderID: *clientOrderID, ConfirmHighValueOrder: *confirmHighValueOrder,
+		})
 	default:
 		validationErr = validateAction(*action, *orderID, *conditionalOrderID, *orderType, *quantity, *symbol, *condType,
 			*expireDate, first, second)
@@ -139,55 +134,12 @@ func main() {
 	if err != nil {
 		log.Fatalf("resolve account: %v", err)
 	}
-	if *action == "create-amount" || *action == "create-fractional-sell" {
-		stocks, err := c.TossClient.GetStocks(ctx, []string{amountReq.Symbol})
-		if err != nil {
-			log.Fatalf("look up amount-order stock: %v", err)
-		}
-		if err := validateAmountOrderStock(stocks, amountReq.Symbol); err != nil {
-			log.Fatalf("validate amount-order stock: %v", err)
-		}
-	}
 
 	switch *action {
-	case "create-amount":
-		if !*yes {
-			printDryRun("create-amount", *account, accountSeq, map[string]any{
-				"request":    amountReq,
-				"constraint": "US regular market hours only",
-			})
-			return
+	case "create-amount", "create-fractional-sell":
+		if err := runMarketOrder(ctx, c.TossClient, *account, accountSeq, marketReq, *yes); err != nil {
+			log.Fatal(err)
 		}
-		resp, err := c.TossClient.CreateOrder(ctx, accountSeq, amountReq)
-		if err != nil {
-			log.Fatalf("create amount order: %v", orderError(*action, err))
-		}
-		printJSON(resp)
-
-	case "create-fractional-sell":
-		// Checked before the dry-run too, so the preview a human confirms
-		// already proves the quantity is sellable rather than failing only
-		// after -yes.
-		sellable, err := c.TossClient.GetSellableQuantity(ctx, accountSeq, amountReq.Symbol)
-		if err != nil {
-			log.Fatalf("look up sellable quantity: %v", err)
-		}
-		if err := checkSellableQuantity(amountReq.Quantity, sellable.SellableQuantity); err != nil {
-			log.Fatalf("validate fractional sell: %v", err)
-		}
-		if !*yes {
-			printDryRun("create-fractional-sell", *account, accountSeq, map[string]any{
-				"request":          amountReq,
-				"sellableQuantity": sellable.SellableQuantity,
-				"constraint":       "US regular market open until 1 hour before close",
-			})
-			return
-		}
-		resp, err := c.TossClient.CreateOrder(ctx, accountSeq, amountReq)
-		if err != nil {
-			log.Fatalf("create fractional sell order: %v", orderError(*action, err))
-		}
-		printJSON(resp)
 
 	case "modify":
 		// Fetch the order being changed so the preview shows what it IS, not
@@ -323,86 +275,88 @@ func buildModifyRequest(orderType, quantity, price string, confirmHighValueOrder
 	return req, nil
 }
 
-func buildAmountOrderRequest(
-	symbol, side, orderAmount, clientOrderID string,
-	confirmHighValueOrder bool,
-) (toss.OrderCreateRequest, error) {
-	symbol = strings.ToUpper(strings.TrimSpace(symbol))
-	if symbol == "" {
-		return toss.OrderCreateRequest{}, fmt.Errorf("-symbol is required for -action create-amount")
+// Validate local flags before opening the container. Only the selected action's
+// amount or quantity may reach Toss, even if both flags were supplied.
+func buildMarketOrderRequest(action string, flags toss.OrderCreateRequest) (toss.OrderCreateRequest, error) {
+	req := toss.OrderCreateRequest{
+		Symbol:                strings.ToUpper(strings.TrimSpace(flags.Symbol)),
+		OrderType:             "MARKET",
+		ClientOrderID:         strings.TrimSpace(flags.ClientOrderID),
+		ConfirmHighValueOrder: flags.ConfirmHighValueOrder,
+	}
+	if req.Symbol == "" {
+		return toss.OrderCreateRequest{}, fmt.Errorf("-symbol is required for -action %s", action)
 	}
 
-	side = strings.ToUpper(strings.TrimSpace(side))
-	if side != "BUY" && side != "SELL" {
-		return toss.OrderCreateRequest{}, fmt.Errorf("-side must be BUY or SELL, got %q", side)
+	var name, value string
+	switch action {
+	case "create-amount":
+		req.Side = strings.ToUpper(strings.TrimSpace(flags.Side))
+		if req.Side != "BUY" && req.Side != "SELL" {
+			return toss.OrderCreateRequest{}, fmt.Errorf("-side must be BUY or SELL, got %q", req.Side)
+		}
+		req.OrderAmount = strings.TrimSpace(flags.OrderAmount)
+		name, value = "-order-amount", req.OrderAmount
+	case "create-fractional-sell":
+		req.Side = "SELL"
+		req.Quantity = strings.TrimSpace(flags.Quantity)
+		name, value = "-quantity", req.Quantity
+	default:
+		return toss.OrderCreateRequest{}, fmt.Errorf("unsupported market order action %q", action)
 	}
-
-	orderAmount = strings.TrimSpace(orderAmount)
-	if orderAmount == "" {
-		return toss.OrderCreateRequest{}, fmt.Errorf("-order-amount is required for -action create-amount")
+	if value == "" {
+		return toss.OrderCreateRequest{}, fmt.Errorf("%s is required for -action %s", name, action)
 	}
-	if len(orderAmount) > 30 {
-		return toss.OrderCreateRequest{}, fmt.Errorf("-order-amount must be at most 30 characters")
+	if len(value) > 30 {
+		return toss.OrderCreateRequest{}, fmt.Errorf("%s must be at most 30 characters", name)
 	}
-	if !decimalAmountPattern.MatchString(orderAmount) {
-		return toss.OrderCreateRequest{}, fmt.Errorf("-order-amount must be a positive decimal, got %q", orderAmount)
+	if !decimalAmountPattern.MatchString(value) {
+		return toss.OrderCreateRequest{}, fmt.Errorf("%s must be a positive decimal, got %q", name, value)
 	}
-	amount, err := numeric.FromString(orderAmount)
+	amount, err := numeric.FromString(value)
 	if err != nil {
-		return toss.OrderCreateRequest{}, fmt.Errorf("parse -order-amount: %w", err)
+		return toss.OrderCreateRequest{}, fmt.Errorf("parse %s: %w", name, err)
 	}
 	if !amount.IsPositive() {
-		return toss.OrderCreateRequest{}, fmt.Errorf("-order-amount must be greater than zero")
+		return toss.OrderCreateRequest{}, fmt.Errorf("%s must be greater than zero", name)
 	}
-
-	return toss.OrderCreateRequest{
-		ClientOrderID:         strings.TrimSpace(clientOrderID),
-		Symbol:                symbol,
-		Side:                  side,
-		OrderType:             "MARKET",
-		OrderAmount:           orderAmount,
-		ConfirmHighValueOrder: confirmHighValueOrder,
-	}, nil
+	return req, nil
 }
 
-// buildFractionalSellRequest builds a quantity-based US MARKET SELL. The Toss
-// spec allows fractional quantity only for this combination (MARKET+SELL on
-// a US stock), which is why the action fixes both side and order type.
-func buildFractionalSellRequest(
-	symbol, quantity, clientOrderID string,
-	confirmHighValueOrder bool,
-) (toss.OrderCreateRequest, error) {
-	symbol = strings.ToUpper(strings.TrimSpace(symbol))
-	if symbol == "" {
-		return toss.OrderCreateRequest{}, fmt.Errorf("-symbol is required for -action create-fractional-sell")
-	}
-
-	quantity = strings.TrimSpace(quantity)
-	if quantity == "" {
-		return toss.OrderCreateRequest{}, fmt.Errorf("-quantity is required for -action create-fractional-sell")
-	}
-	if len(quantity) > 30 {
-		return toss.OrderCreateRequest{}, fmt.Errorf("-quantity must be at most 30 characters")
-	}
-	if !decimalAmountPattern.MatchString(quantity) {
-		return toss.OrderCreateRequest{}, fmt.Errorf("-quantity must be a positive decimal, got %q", quantity)
-	}
-	qty, err := numeric.FromString(quantity)
+// Both preview and submission must pass the same broker checks.
+func runMarketOrder(ctx context.Context, client *toss.Client, account, accountSeq string, req toss.OrderCreateRequest, yes bool) error {
+	stocks, err := client.GetStocks(ctx, []string{req.Symbol})
 	if err != nil {
-		return toss.OrderCreateRequest{}, fmt.Errorf("parse -quantity: %w", err)
+		return fmt.Errorf("look up amount-order stock: %w", err)
 	}
-	if !qty.IsPositive() {
-		return toss.OrderCreateRequest{}, fmt.Errorf("-quantity must be greater than zero")
+	if err := validateAmountOrderStock(stocks, req.Symbol); err != nil {
+		return fmt.Errorf("validate amount-order stock: %w", err)
 	}
 
-	return toss.OrderCreateRequest{
-		ClientOrderID:         strings.TrimSpace(clientOrderID),
-		Symbol:                symbol,
-		Side:                  "SELL",
-		OrderType:             "MARKET",
-		Quantity:              quantity,
-		ConfirmHighValueOrder: confirmHighValueOrder,
-	}, nil
+	action, label := "create-amount", "amount"
+	preview := map[string]any{"request": req, "constraint": "US regular market hours only"}
+	if req.Quantity != "" {
+		sellable, err := client.GetSellableQuantity(ctx, accountSeq, req.Symbol)
+		if err != nil {
+			return fmt.Errorf("look up sellable quantity: %w", err)
+		}
+		if err := checkSellableQuantity(req.Quantity, sellable.SellableQuantity); err != nil {
+			return fmt.Errorf("validate fractional sell: %w", err)
+		}
+		action, label = "create-fractional-sell", "fractional sell"
+		preview["sellableQuantity"] = sellable.SellableQuantity
+		preview["constraint"] = "US regular market open until 1 hour before close"
+	}
+	if !yes {
+		printDryRun(action, account, accountSeq, preview)
+		return nil
+	}
+	resp, err := client.CreateOrder(ctx, accountSeq, req)
+	if err != nil {
+		return fmt.Errorf("create %s order: %w", label, orderError(action, err))
+	}
+	printJSON(resp)
+	return nil
 }
 
 // checkSellableQuantity rejects a sell larger than the broker-reported

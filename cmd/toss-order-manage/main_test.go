@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -90,9 +93,9 @@ func TestApplyCreateConditionalDefaults(t *testing.T) {
 func TestBuildAmountOrderRequest(t *testing.T) {
 	t.Parallel()
 
-	req, err := buildAmountOrderRequest(" schd ", " buy ", "23.30", "amount-1", false)
+	req, err := buildMarketOrderRequest("create-amount", toss.OrderCreateRequest{Symbol: " schd ", Side: " buy ", OrderAmount: "23.30", Quantity: "99", ClientOrderID: "amount-1"})
 	if err != nil {
-		t.Fatalf("buildAmountOrderRequest: %v", err)
+		t.Fatalf("buildMarketOrderRequest: %v", err)
 	}
 	if req.Symbol != "SCHD" || req.Side != "BUY" || req.OrderType != "MARKET" {
 		t.Fatalf("request routing fields = %+v", req)
@@ -128,7 +131,7 @@ func TestBuildAmountOrderRequestRejectsInvalidInput(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := buildAmountOrderRequest(tt.symbol, tt.side, tt.amount, "", false)
+			_, err := buildMarketOrderRequest("create-amount", toss.OrderCreateRequest{Symbol: tt.symbol, Side: tt.side, OrderAmount: tt.amount})
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("error = %v, want containing %q", err, tt.wantErr)
 			}
@@ -189,9 +192,9 @@ func TestValidateAmountOrderStock(t *testing.T) {
 func TestBuildFractionalSellRequest(t *testing.T) {
 	t.Parallel()
 
-	req, err := buildFractionalSellRequest(" vxus ", "210.90595", "frac-1", false)
+	req, err := buildMarketOrderRequest("create-fractional-sell", toss.OrderCreateRequest{Symbol: " vxus ", Side: "BUY", Quantity: "210.90595", OrderAmount: "99", ClientOrderID: "frac-1"})
 	if err != nil {
-		t.Fatalf("buildFractionalSellRequest: %v", err)
+		t.Fatalf("buildMarketOrderRequest: %v", err)
 	}
 	if req.Symbol != "VXUS" || req.Side != "SELL" || req.OrderType != "MARKET" {
 		t.Fatalf("request routing fields = %+v", req)
@@ -225,7 +228,7 @@ func TestBuildFractionalSellRequestRejectsInvalidInput(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := buildFractionalSellRequest(tt.symbol, tt.quantity, "", false)
+			_, err := buildMarketOrderRequest("create-fractional-sell", toss.OrderCreateRequest{Symbol: tt.symbol, Quantity: tt.quantity})
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("error = %v, want containing %q", err, tt.wantErr)
 			}
@@ -339,6 +342,66 @@ func TestBuildModifyRequestRejectsInvalidPrice(t *testing.T) {
 		if _, err := buildModifyRequest(tc.orderType, "1", tc.price, false); err == nil {
 			t.Errorf("%s: expected error", tc.name)
 		}
+	}
+}
+
+func TestRunMarketOrder(t *testing.T) {
+	t.Parallel()
+
+	for _, tt := range []struct {
+		name, quantity, currency string
+		yes                      bool
+		wantCalls, wantErr       string
+	}{
+		{"amount preview", "", "USD", false, "stocks", ""},
+		{"amount sell", "", "USD", true, "stocks orders", ""},
+		{"fractional preview", "0.5", "USD", false, "stocks sellable-quantity", ""},
+		{"sell all", "1.25", "USD", true, "stocks sellable-quantity orders", ""},
+		{"excess preview", "1.251", "USD", false, "stocks sellable-quantity", "exceeds sellable"},
+		{"excess confirmed", "1.251", "USD", true, "stocks sellable-quantity", "exceeds sellable"},
+		{"non-USD", "1", "KRW", true, "stocks", "USD stock"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			req := toss.OrderCreateRequest{Symbol: "VXUS", Side: "SELL", OrderType: "MARKET", Quantity: tt.quantity, ConfirmHighValueOrder: true}
+			if tt.quantity == "" {
+				req.OrderAmount = "23.30"
+			}
+			var calls []string
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/oauth2/token" {
+					fmt.Fprint(w, `{"access_token":"test","token_type":"Bearer","expires_in":3600}`)
+					return
+				}
+				calls = append(calls, strings.TrimPrefix(r.URL.Path, "/api/v1/"))
+				if r.URL.Path != "/api/v1/stocks" && r.Header.Get("X-Tossinvest-Account") != "7" {
+					t.Errorf("missing account on %s", r.URL.Path)
+				}
+				switch r.Method + " " + r.URL.RequestURI() {
+				case "GET /api/v1/stocks?symbols=VXUS":
+					fmt.Fprintf(w, `{"result":[{"symbol":"VXUS","currency":%q,"status":"ACTIVE"}]}`, tt.currency)
+				case "GET /api/v1/sellable-quantity?symbol=VXUS":
+					fmt.Fprint(w, `{"result":{"sellableQuantity":"1.25"}}`)
+				case "POST /api/v1/orders":
+					var got toss.OrderCreateRequest
+					if err := json.NewDecoder(r.Body).Decode(&got); err != nil || got != req {
+						t.Errorf("submitted %+v, want %+v, error %v", got, req, err)
+					}
+					fmt.Fprint(w, `{"result":{"orderId":"test"}}`)
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL)
+					http.NotFound(w, r)
+				}
+			}))
+			client := toss.NewClient(server.Client(), server.URL, "test", "test")
+			err := runMarketOrder(t.Context(), client, "test", "7", req, tt.yes)
+			server.Close()
+			if (err == nil) != (tt.wantErr == "") || err != nil && !strings.Contains(err.Error(), tt.wantErr) {
+				t.Errorf("error = %v, want %q", err, tt.wantErr)
+			}
+			if got := strings.Join(calls, " "); got != tt.wantCalls {
+				t.Errorf("calls = %q, want %q", got, tt.wantCalls)
+			}
+		})
 	}
 }
 
