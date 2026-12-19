@@ -309,8 +309,8 @@ func orderError(action string, err error) error {
 }
 
 // buildModifyRequest normalizes the modify flags and applies the same price
-// rule ModifyOrder enforces, so the dry-run preview never shows a change
-// that would only fail after -yes.
+// rule ModifyOrder enforces, so the dry-run preview rejects the same
+// LIMIT/MARKET price combinations that -yes would.
 func buildModifyRequest(orderType, quantity, price string, confirmHighValueOrder bool) (toss.OrderModifyRequest, error) {
 	req := toss.OrderModifyRequest{
 		OrderType:             strings.ToUpper(strings.TrimSpace(orderType)),
