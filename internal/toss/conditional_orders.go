@@ -70,7 +70,7 @@ type ConditionalOrderResponse struct {
 // price and automatically places a BUY/SELL order once the watch
 // condition(s) are met.
 func (c *Client) CreateConditionalOrder(ctx context.Context, accountSeq string, req ConditionalOrderCreateRequest) (ConditionalOrderCreateResponse, error) {
-	if err := validateConditionalOrderLegs(req.Type, req.OrderType, req.First, req.Second); err != nil {
+	if err := ValidateConditionalOrderLegs(req.Type, req.OrderType, req.First, req.Second); err != nil {
 		return ConditionalOrderCreateResponse{}, err
 	}
 	headers := map[string]string{"X-Tossinvest-Account": accountSeq}
@@ -83,7 +83,7 @@ func (c *Client) CreateConditionalOrder(ctx context.Context, accountSeq string, 
 // and creates a new one; use the conditionalOrderId in the response for
 // subsequent calls.
 func (c *Client) ModifyConditionalOrder(ctx context.Context, accountSeq, conditionalOrderID string, req ConditionalOrderModifyRequest) (ConditionalOrderResponse, error) {
-	if err := validateConditionalOrderLegs(req.Type, req.OrderType, req.First, req.Second); err != nil {
+	if err := ValidateConditionalOrderLegs(req.Type, req.OrderType, req.First, req.Second); err != nil {
 		return ConditionalOrderResponse{}, err
 	}
 	headers := map[string]string{"X-Tossinvest-Account": accountSeq}
@@ -102,10 +102,10 @@ func (c *Client) CancelConditionalOrder(ctx context.Context, accountSeq, conditi
 	return orderMutationError(err, "", "")
 }
 
-// validateConditionalOrderLegs enforces the structural rules the API
+// ValidateConditionalOrderLegs enforces the structural rules the API
 // documents for each conditional order type, so callers get a clear local
 // error instead of a 400/422 round trip.
-func validateConditionalOrderLegs(orderType, groupOrderType string, first ConditionRequest, second *ConditionRequest) error {
+func ValidateConditionalOrderLegs(orderType, groupOrderType string, first ConditionRequest, second *ConditionRequest) error {
 	if strings.TrimSpace(first.TriggerPrice) == "" {
 		return fmt.Errorf("toss conditional order: first.triggerPrice is required")
 	}
