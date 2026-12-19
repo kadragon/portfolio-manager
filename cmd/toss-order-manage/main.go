@@ -200,11 +200,9 @@ func main() {
 		if err != nil {
 			log.Fatalf("look up current order before modify: %v", err)
 		}
-		req := toss.OrderModifyRequest{
-			OrderType:             strings.ToUpper(strings.TrimSpace(*orderType)),
-			Quantity:              strings.TrimSpace(*quantity),
-			Price:                 strings.TrimSpace(*price),
-			ConfirmHighValueOrder: *confirmHighValueOrder,
+		req, err := buildModifyRequest(*orderType, *quantity, *price, *confirmHighValueOrder)
+		if err != nil {
+			log.Fatalf("validate modify: %v", err)
 		}
 		if !*yes {
 			printDryRun("modify", *account, accountSeq, map[string]any{"orderId": *orderID, "currentOrder": current, "proposedChange": req})
@@ -308,6 +306,22 @@ func orderError(action string, err error) error {
 		return fmt.Errorf("%w; check the Toss conditional order list and order history before retrying", err)
 	}
 	return fmt.Errorf("%w; check Toss order history before retrying", err)
+}
+
+// buildModifyRequest normalizes the modify flags and applies the same price
+// rule ModifyOrder enforces, so the dry-run preview never shows a change
+// that would only fail after -yes.
+func buildModifyRequest(orderType, quantity, price string, confirmHighValueOrder bool) (toss.OrderModifyRequest, error) {
+	req := toss.OrderModifyRequest{
+		OrderType:             strings.ToUpper(strings.TrimSpace(orderType)),
+		Quantity:              strings.TrimSpace(quantity),
+		Price:                 strings.TrimSpace(price),
+		ConfirmHighValueOrder: confirmHighValueOrder,
+	}
+	if err := req.Validate(); err != nil {
+		return toss.OrderModifyRequest{}, fmt.Errorf("check -order-type and -price: %w", err)
+	}
+	return req, nil
 }
 
 func buildAmountOrderRequest(
