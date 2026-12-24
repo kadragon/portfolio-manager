@@ -196,22 +196,19 @@ func toHistoricalPricePoints(points []HistoricalPoint) []services.HistoricalPric
 }
 
 // getOverseasHistorical tries the preferred exchange, then the rest. It reports
-// (0, nil) only when at least one venue answered cleanly with no close — i.e. the
-// market really was shut. If every attempt failed, the last error is returned, so
-// callers can tell an outage from a closure.
+// (0, nil) only when every venue answered cleanly with no close — i.e. the market
+// really was shut. A venue that does not list the ticker also answers cleanly with
+// nothing, so one failure among empty answers is returned as an error: it may be
+// the listing venue, and callers must be able to tell an outage from a closure.
 func (c *UnifiedPriceClient) getOverseasHistorical(ticker string, date datex.Date, preferredExchange string) (float64, error) {
 	var lastErr error
-	answered := false
 	if preferredExchange != "" {
 		price, err := c.Overseas.FetchHistoricalClose(preferredExchange, ticker, date)
 		if err != nil {
 			log.Printf("KIS: overseas historical close %s@%s: %v", ticker, preferredExchange, err)
 			lastErr = err
-		} else {
-			answered = true
-			if price > 0 {
-				return price, nil
-			}
+		} else if price > 0 {
+			return price, nil
 		}
 	}
 	exchanges := prioritizedExchanges(preferredExchange)
@@ -225,15 +222,11 @@ func (c *UnifiedPriceClient) getOverseasHistorical(ticker string, date datex.Dat
 			lastErr = err
 			continue
 		}
-		answered = true
 		if price > 0 {
 			return price, nil
 		}
 	}
-	if !answered && lastErr != nil {
-		return 0, lastErr
-	}
-	return 0, nil
+	return 0, lastErr
 }
 
 // shortExchangeCode converts canonical 4-letter codes (NASD/NYSE/AMEX) to the 3-letter

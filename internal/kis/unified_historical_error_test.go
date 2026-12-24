@@ -65,3 +65,46 @@ func TestGetHistoricalCloseReportsOverseasFailureAsError(t *testing.T) {
 		t.Errorf("price = %v on failure, want 0", price)
 	}
 }
+
+// A venue that does not list the ticker answers cleanly with no rows. That says
+// nothing about the listing venue's session, so a failure there must survive.
+func TestGetHistoricalCloseReportsListingVenueFailureDespiteEmptyVenues(t *testing.T) {
+	_, mgr := failingPriceServer(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("EXCD") == "AMS" {
+			w.WriteHeader(http.StatusInternalServerError)
+			fmt.Fprint(w, `{"msg_cd":"EGW00201","msg1":"rate limit exceeded"}`)
+			return
+		}
+		fmt.Fprint(w, `{"rt_cd":"0","output2":[]}`)
+	}))
+	t.Cleanup(srv.Close)
+	c := &UnifiedPriceClient{
+		Overseas: &OverseasPriceClient{Session: testSession(srv.Client(), srv.URL, "real", mgr)},
+	}
+
+	price, err := c.GetHistoricalClose("SPY", datex.New(2025, time.July, 8), "AMEX")
+	if err == nil {
+		t.Errorf("GetHistoricalClose returned (%v, nil) with the listing venue failing, want an error", price)
+	}
+}
+
+func TestGetHistoricalCloseReportsOverseasHolidayAsZero(t *testing.T) {
+	_, mgr := failingPriceServer(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("EXCD") == "AMS" {
+			fmt.Fprint(w, `{"rt_cd":"0","output2":[{"xymd":"20250711","clos":"620.00"},{"xymd":"20250703","clos":"625.00"}]}`)
+			return
+		}
+		fmt.Fprint(w, `{"rt_cd":"0","output2":[]}`)
+	}))
+	t.Cleanup(srv.Close)
+	c := &UnifiedPriceClient{
+		Overseas: &OverseasPriceClient{Session: testSession(srv.Client(), srv.URL, "real", mgr)},
+	}
+
+	price, err := c.GetHistoricalClose("SPY", datex.New(2025, time.July, 4), "AMEX")
+	if price != 0 || err != nil {
+		t.Errorf("GetHistoricalClose = (%v, %v) on a holiday, want (0, nil)", price, err)
+	}
+}

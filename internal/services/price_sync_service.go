@@ -21,15 +21,15 @@ import (
 // in unit tests buys nothing.
 var syncCallDelay = 200 * time.Millisecond
 
-// benchmarkDepositLookback bounds the walk-back when a deposit-date close comes
-// back empty. prevBizDay only skips weekends, so a deposit made during a market
-// closure still lands on a day with no close; without a fallback that deposit
-// stays unpriced and the whole timing-matched benchmark reports nil. The bound is
-// a window rather than an attempt count because Korean closures cluster: KRX was
-// shut 2025-10-03 (개천절) through 2025-10-09 (한글날), five sessions, and the KRW
-// benchmark proxies trade there. Two weeks clears the longest such run while
-// staying inside maxBenchmarkPriceGap, so a close found inside it still
-// legitimately stands in for the deposit.
+// benchmarkDepositLookback bounds the walk-back when a deposit-date or fixed
+// checkpoint close comes back empty. prevBizDay only skips weekends, so either
+// date can still land on a market closure with no close of its own; without a
+// fallback an unpriced deposit makes the whole timing-matched benchmark report
+// nil. The bound is a window rather than an attempt count because Korean closures
+// cluster: KRX was shut 2025-10-03 (개천절) through 2025-10-09 (한글날), five
+// sessions, and the KRW benchmark proxies trade there. Two weeks clears the
+// longest such run while staying inside maxBenchmarkPriceGap, so a close found
+// inside it still legitimately stands in for the deposit.
 const benchmarkDepositLookback = 14 * 24 * time.Hour
 
 // PriceSyncService fetches prices for all stocks and saves them to DB, one
@@ -136,8 +136,10 @@ func (s *PriceSyncService) SyncOnce(ctx context.Context) SyncResult {
 		}
 
 		// Fetch any missing historical closes (fetch-once: immutable past data).
+		// An older cached close never covers a checkpoint: only asking for the exact
+		// date tells a holiday from a session that is simply not cached yet.
 		for _, targetDate := range baseDates {
-			if _, canceled, _ := s.syncHistoricalClose(ctx, target.ticker, targetDate, preferredExchange, quote, exc); canceled {
+			if _, canceled := s.syncCloseOnOrBefore(ctx, target.ticker, targetDate, preferredExchange, quote, exc); canceled {
 				return result
 			}
 		}
@@ -418,10 +420,6 @@ func (s *PriceSyncService) benchmarkDepositDates(ctx context.Context, today date
 // actually reads, so it returns without a call — which is also what keeps a
 // second SyncOnce from re-requesting a market-holiday date whose close is stored
 // a few days behind it. Otherwise it fetches, walking back over a closure.
-// priced reports whether a close now stands for the date; canceled reports that
-// ctx ended. A close that cannot be found is logged and left absent, since an
-// unpriced date is preferable to a price stored under a date the market never
-// traded on.
 func (s *PriceSyncService) ensureBenchmarkDepositClose(
 	ctx context.Context,
 	ticker string,
@@ -433,9 +431,25 @@ func (s *PriceSyncService) ensureBenchmarkDepositClose(
 	if s.benchmarkDepositCovered(ctx, ticker, depositDate) {
 		return true, false
 	}
+	return s.syncCloseOnOrBefore(ctx, ticker, depositDate, preferredExchange, quote, exc)
+}
 
-	floor := depositDate.Time.Add(-benchmarkDepositLookback)
-	for candidate := depositDate; !candidate.Time.Before(floor); candidate = datex.FromTime(prevBizDay(candidate.Time.AddDate(0, 0, -1))) {
+// syncCloseOnOrBefore puts the close for targetDate on record or, when the market
+// was shut that day, the last earlier close within benchmarkDepositLookback,
+// stored under the date it traded on. priced reports whether a close now stands
+// for the date; canceled reports that ctx ended. A close that cannot be found is
+// logged and left absent, since an unpriced date is preferable to a price stored
+// under a date the market never traded on.
+func (s *PriceSyncService) syncCloseOnOrBefore(
+	ctx context.Context,
+	ticker string,
+	targetDate datex.Date,
+	preferredExchange string,
+	quote PriceQuote,
+	exc sql.NullString,
+) (priced, canceled bool) {
+	floor := targetDate.Time.Add(-benchmarkDepositLookback)
+	for candidate := targetDate; !candidate.Time.Before(floor); candidate = datex.FromTime(prevBizDay(candidate.Time.AddDate(0, 0, -1))) {
 		ok, canceled, fetchFailed := s.syncHistoricalClose(ctx, ticker, candidate, preferredExchange, quote, exc)
 		if canceled {
 			return false, true
@@ -447,13 +461,13 @@ func (s *PriceSyncService) ensureBenchmarkDepositClose(
 			// A transport or storage failure is not evidence the market was shut.
 			// Walking back on it would multiply calls against an API already
 			// failing, so stop and let the next sync retry from the top.
-			log.Printf("price sync: benchmark deposit close %s %s: fetch failed, left unpriced", ticker, depositDate.ISO())
+			log.Printf("price sync: historical close %s %s: fetch failed, left unpriced", ticker, targetDate.ISO())
 			return false, false
 		}
 	}
 
-	log.Printf("price sync: benchmark deposit close %s %s: no close within %d days, left unpriced",
-		ticker, depositDate.ISO(), int(benchmarkDepositLookback.Hours()/24))
+	log.Printf("price sync: historical close %s %s: no close within %d days, left unpriced",
+		ticker, targetDate.ISO(), int(benchmarkDepositLookback.Hours()/24))
 	return false, false
 }
 

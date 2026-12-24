@@ -3,7 +3,24 @@ package services
 import (
 	"testing"
 	"time"
+
+	"github.com/kadragon/portfolio-manager/internal/datex"
+	"github.com/kadragon/portfolio-manager/internal/ktime"
 )
+
+// CheckpointDatesForTest returns the 1y/6m/1m/1d dates SyncOnce asks for today.
+func CheckpointDatesForTest() map[string]datex.Date {
+	dates := map[string]datex.Date{}
+	for label, d := range computeTargetDates(datex.FromTime(ktime.NowKST()).Time) {
+		dates[label] = datex.FromTime(d)
+	}
+	return dates
+}
+
+// PrevBizDayForTest returns the weekday before d.
+func PrevBizDayForTest(d datex.Date) datex.Date {
+	return datex.FromTime(prevBizDay(d.Time.AddDate(0, 0, -1)))
+}
 
 // SetSyncCallDelayForTest shortens the inter-call pacing for the duration of one
 // test and restores it afterwards. Price sync spends almost all of its wall clock
