@@ -408,20 +408,6 @@ func TestGetPortfolioSummaryUSDFetchesRate(t *testing.T) {
 	}
 }
 
-func TestResolveAndPersistNameWithPriceService(t *testing.T) {
-	c := newPortfolioContainer(t)
-	ctx := context.Background()
-
-	g, _ := c.Groups.Create(ctx, "테스트그룹", 100.0)
-	stock, _ := c.Stocks.Create(ctx, "AAPL", g.ID)
-
-	priceService := services.NewPriceService(c.StockPrices)
-	ss := services.NewStockService(c.Stocks, priceService)
-	result := ss.ResolveAndPersistName(ctx, &stock)
-	// DB has no price/name data, result is ""
-	_ = result
-}
-
 // Timing-matched mode replays each deposit at its own date, so a later deposit
 // made after the benchmark already ran up earns only the remaining move — the
 // whole point of the mode versus lump-sum.

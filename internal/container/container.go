@@ -170,7 +170,6 @@ func newWithQueries(sqlDB *sql.DB, q *sqlc.Queries, setupKIS bool) *Container {
 	}
 
 	priceService := services.NewPriceService(stockPrices)
-	_ = services.NewStockService(stocks, priceService)
 	portfolio := services.NewPortfolioService(groups, stocks, holdings, accounts, deposits, priceService, exchangeRate)
 
 	var priceSync *services.PriceSyncService
