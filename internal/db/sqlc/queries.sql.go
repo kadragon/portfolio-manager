@@ -646,6 +646,43 @@ func (q *Queries) ListAllHoldings(ctx context.Context) ([]Holding, error) {
 	return items, nil
 }
 
+const listAllStockPrices = `-- name: ListAllStockPrices :many
+SELECT id, ticker, price, currency, name, exchange, price_date, created_at, updated_at FROM stock_prices ORDER BY ticker, price_date
+`
+
+func (q *Queries) ListAllStockPrices(ctx context.Context) ([]StockPrice, error) {
+	rows, err := q.db.QueryContext(ctx, listAllStockPrices)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []StockPrice{}
+	for rows.Next() {
+		var i StockPrice
+		if err := rows.Scan(
+			&i.ID,
+			&i.Ticker,
+			&i.Price,
+			&i.Currency,
+			&i.Name,
+			&i.Exchange,
+			&i.PriceDate,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listAllStocks = `-- name: ListAllStocks :many
 SELECT id, ticker, group_id, exchange, created_at, updated_at, name, asset_class, security_group FROM stocks
 `

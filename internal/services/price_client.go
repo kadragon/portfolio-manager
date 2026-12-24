@@ -29,5 +29,7 @@ type PriceClient interface {
 	// GetHistoricalRange returns every daily close available for ticker within [start, end].
 	// Implementations may return fewer points than requested (source-side row caps); callers
 	// should chunk large ranges into multiple calls rather than assume full coverage.
+	// A point with Price <= 0 is a date the source lists without a usable close: it is no
+	// close to store, but it is not a market closure either.
 	GetHistoricalRange(ticker string, start, end datex.Date, preferredExchange string) ([]HistoricalPricePoint, error)
 }
