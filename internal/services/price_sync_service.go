@@ -92,14 +92,19 @@ func NewPriceSyncService(
 	}
 }
 
-// SyncResult reports what one SyncOnce pass could not complete. A benchmark
-// deposit date left unpriced is the one gap worth surfacing: timing-matched
-// returns are all-or-nothing per benchmark, so a single unpriced deposit blanks
-// the whole comparison, and price-sync would otherwise report plain success. A
-// date whose provisional quote could not be replaced counts too, and so does one
-// skipped because the benchmark's current quote failed.
+// SyncResult reports the gaps one SyncOnce pass left that are worth surfacing.
+//
+// UnpricedBenchmarkDates counts benchmark deposit dates without a close:
+// timing-matched returns are all-or-nothing per benchmark, so a single unpriced
+// deposit blanks the whole comparison. A date whose provisional quote could not be
+// replaced counts too, and so does one skipped because the benchmark's current
+// quote failed.
+//
+// UnsavedPrices counts current prices that were fetched but could not be stored;
+// those tickers keep their previous price.
 type SyncResult struct {
 	UnpricedBenchmarkDates int
+	UnsavedPrices          int
 }
 
 // SyncOnce fetches current prices for all stocks, then fills any missing
@@ -108,7 +113,7 @@ type SyncResult struct {
 // re-fetched — past data is immutable — but a provisional quote is replaced (see
 // isProvisionalQuote). It returns an error, before any price is fetched, when the
 // stocks or deposits cannot be listed, and one when ctx ends mid-pass; per-ticker
-// failures are only logged.
+// failures are logged, and SyncResult counts the ones worth surfacing.
 func (s *PriceSyncService) SyncOnce(ctx context.Context) (SyncResult, error) {
 	var result SyncResult
 	allStocks, err := s.stocks.ListAll(ctx)
@@ -153,6 +158,7 @@ func (s *PriceSyncService) SyncOnce(ctx context.Context) (SyncResult, error) {
 		}
 		if _, err := s.stockPrices.Save(ctx, target.ticker, today, price, quote.Currency, quote.Name, exc); err != nil {
 			log.Printf("price sync: save %s: %v", target.ticker, err)
+			result.UnsavedPrices++
 		}
 
 		// Persist resolved exchange (long form) to stock when it differs from the stored value.
