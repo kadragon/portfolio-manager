@@ -1,0 +1,128 @@
+package services_test
+
+import (
+	"context"
+	"database/sql"
+	"testing"
+	"time"
+
+	"github.com/kadragon/portfolio-manager/internal/container"
+	"github.com/kadragon/portfolio-manager/internal/datex"
+	"github.com/kadragon/portfolio-manager/internal/db"
+	"github.com/kadragon/portfolio-manager/internal/numeric"
+	"github.com/kadragon/portfolio-manager/internal/repositories"
+	"github.com/kadragon/portfolio-manager/internal/services"
+)
+
+func saveClose(t *testing.T, repo *repositories.StockPriceRepository, ticker string, d datex.Date, price int64) {
+	t.Helper()
+	if _, err := repo.Save(context.Background(), ticker, d, numeric.FromInt(price), "KRW", "", sql.NullString{}); err != nil {
+		t.Fatalf("save %s %s: %v", ticker, d.ISO(), err)
+	}
+}
+
+// benchmarkRates returns each benchmark's rate by ticker, "nil" when the benchmark is not priceable.
+func benchmarkRates(t *testing.T, c *container.Container, today datex.Date, mode services.BenchmarkMode) map[string]string {
+	t.Helper()
+	prices := services.NewPriceService(c.StockPrices).WithTodayProvider(func() time.Time { return today.Time })
+	svc := services.NewPortfolioService(c.Groups, c.Stocks, c.Holdings, c.Accounts, c.Deposits, prices, nil)
+	summary, err := svc.GetPortfolioSummaryWithBenchmarkMode(context.Background(), false, mode)
+	if err != nil {
+		t.Fatalf("GetPortfolioSummaryWithBenchmarkMode: %v", err)
+	}
+	rates := map[string]string{}
+	for _, b := range summary.BenchmarkReturns {
+		rates[b.Ticker] = "nil"
+		if b.ReturnRate != nil {
+			rates[b.Ticker] = b.ReturnRate.StringFixed(1)
+		}
+	}
+	return rates
+}
+
+// An intraday quote whose real close never arrived must not price the deposit in
+// either benchmark mode (#243). It counts as absent: an earlier confirmed close
+// near the date stands in, as it does for a market holiday, and without one the
+// benchmark reports nothing.
+func TestBenchmarksIgnoreProvisionalQuoteOnDepositDate(t *testing.T) {
+	deposit := datex.New(2026, time.March, 4) // Wednesday
+	today := datex.New(2026, time.June, 1)
+	cases := []struct {
+		name  string
+		prior datex.Date // zero: no earlier close
+		want  string
+	}{
+		{"no earlier close", datex.Date{}, "nil"},
+		{"close of the session before", datex.New(2026, time.March, 3), "100.0"},
+		{"only a close far before the deposit", datex.New(2025, time.March, 3), "nil"},
+	}
+	modes := []services.BenchmarkMode{services.BenchmarkModeTimingMatched, services.BenchmarkModeLumpSum}
+	for _, tc := range cases {
+		for _, mode := range modes {
+			t.Run(tc.name+"/"+string(mode), func(t *testing.T) {
+				sqlDB, q, err := db.OpenMemory()
+				if err != nil {
+					t.Fatalf("open memory: %v", err)
+				}
+				t.Cleanup(func() { _ = sqlDB.Close() })
+				c := container.NewWithQueries(sqlDB, q)
+				repo := c.StockPrices
+				mustCreateDeposit(t, context.Background(), c.Deposits, deposit)
+				const ticker = "226490" // in both benchmark sets
+				seedQuote(t, sqlDB, repo, ticker, deposit)
+				saveClose(t, repo, ticker, today, 100)
+				if !tc.prior.Time.IsZero() {
+					saveClose(t, repo, ticker, tc.prior, 50)
+				}
+				if got := benchmarkRates(t, c, today, mode)[ticker]; got != tc.want {
+					t.Errorf("rate = %s, want %s", got, tc.want)
+				}
+			})
+		}
+	}
+}
+
+// Several syncs without a later close leave a run of provisional rows; the lookup
+// passes all of them.
+func TestChangeRateSkipsRunOfProvisionalQuotes(t *testing.T) {
+	sqlDB, repo, _, _, _ := newSyncReposWithDB(t)
+	today := datex.New(2026, time.June, 5) // Friday
+	saveClose(t, repo, "005930", today, 100)
+	seedQuote(t, sqlDB, repo, "005930", datex.New(2026, time.June, 4))
+	seedQuote(t, sqlDB, repo, "005930", datex.New(2026, time.June, 3))
+	saveClose(t, repo, "005930", datex.New(2026, time.June, 2), 80)
+
+	svc := services.NewPriceService(repo).WithTodayProvider(func() time.Time { return today.Time })
+	rate, ok := svc.GetStockChangeRates(context.Background(), "005930", []string{"1d"})["1d"]
+	if !ok || rate.StringFixed(1) != "25.0" {
+		t.Errorf("1d = %v (present %v), want 25.0 from the 06-02 close", rate, ok)
+	}
+}
+
+// A close may stand in for a period's target date only as far back as price-sync
+// itself walks (#244). Today is Friday 2026-06-05, so the 1d target is 06-04.
+func TestChangeRateOmitsPeriodWhenCloseIsTooOld(t *testing.T) {
+	today := datex.New(2026, time.June, 5)
+	cases := []struct {
+		name   string
+		close  datex.Date
+		period string
+		want   bool
+	}{
+		{"one-month-old close as 1d", datex.New(2026, time.May, 5), "1d", false},
+		{"one-month-old close as 1m", datex.New(2026, time.May, 5), "1m", true},
+		{"14 days before the 1d target", datex.New(2026, time.May, 21), "1d", true},
+		{"15 days before the 1d target", datex.New(2026, time.May, 20), "1d", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := newPriceRepo(t)
+			saveClose(t, repo, "005930", today, 100)
+			saveClose(t, repo, "005930", tc.close, 80)
+			svc := services.NewPriceService(repo).WithTodayProvider(func() time.Time { return today.Time })
+			if _, got := svc.GetStockChangeRates(context.Background(), "005930", []string{tc.period})[tc.period]; got != tc.want {
+				t.Errorf("%s present = %v, want %v", tc.period, got, tc.want)
+			}
+		})
+	}
+}

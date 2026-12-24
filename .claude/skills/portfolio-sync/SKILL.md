@@ -58,7 +58,9 @@ go run ./cmd/pm price-sync
 Runs one full price-sync pass across all stocks (current prices + any missing historical
 closes) and returns `{"status": "synced"}` on success — per-ticker fetch failures are logged
 internally, not surfaced as a command failure, so a "synced" result doesn't guarantee every
-single ticker actually updated. When the database cannot list the stocks or deposits, the
+single ticker actually updated. `"synced_incomplete"` means `unsaved_prices` fetched current
+prices could not be written to the database (the log names the tickers and the error), or
+`unpriced_benchmark_dates` deposit dates have no close for a benchmark. When the database cannot list the stocks or deposits, the
 command fails with an error and refreshes nothing. If a specific ticker still looks stale after
 this, that's a kis-debug question (price client / exchange routing), not something to retry
 blindly.

@@ -64,25 +64,29 @@ func (s *PriceService) loadCached(ctx context.Context, ticker string, date datex
 	return nil
 }
 
-// getOnOrBefore returns the most recent stored price at or before the given date,
+// getOnOrBefore returns the most recent stored close at or before the given date,
 // or nil. Unlike loadCached it never jumps forward to the latest price, so a
 // non-business target date resolves to the nearest prior trading day rather than
-// today's value — correct for historical change-rate lookups.
+// today's value — correct for historical change-rate lookups. A quote that no real
+// close replaced is passed over as if it were absent (see isProvisionalQuote).
 func (s *PriceService) getOnOrBefore(ctx context.Context, ticker string, date datex.Date) *models.StockPrice {
 	if s.stockPrices == nil {
 		return nil
 	}
-	sp, _ := s.stockPrices.GetOnOrBeforeDate(ctx, ticker, date)
-	if sp != nil && sp.Price.IsPositive() {
-		return sp
+	now := s.todayProvider()
+	for {
+		sp, _ := s.stockPrices.GetOnOrBeforeDate(ctx, ticker, date)
+		if sp == nil || standsAsClose(sp, now) {
+			return sp
+		}
+		date = datex.FromTime(sp.PriceDate.AddDate(0, 0, -1))
 	}
-	return nil
 }
 
 // GetStockChangeRates returns rate-of-change (%) for each period from DB.
-// A period key is present only when a cached historical close was found for it;
-// an absent key means "no data that far back", so a stored 0 is a genuine flat
-// return. The map is non-nil but empty when no requested period has history —
+// A period key is present only when a cached close was found at most
+// benchmarkDepositLookback before its target date; an absent key means "no data
+// near that date", so a stored 0 is a genuine flat return. The map is non-nil but empty when no requested period has history —
 // distinct from the nil returned when no current price is available or no valid
 // periods were requested, so callers must not read nil as "no data".
 func (s *PriceService) GetStockChangeRates(ctx context.Context, ticker string, periods []string) map[string]numeric.Decimal {
@@ -115,16 +119,17 @@ func (s *PriceService) GetStockChangeRates(ctx context.Context, ticker string, p
 		target := targetDates[label]
 		targetDate := datex.FromTime(target)
 
-		var pastClose numeric.Decimal
-		if cached := s.getOnOrBefore(ctx, ticker, targetDate); cached != nil && cached.Price.IsPositive() {
-			pastClose = cached.Price
-		}
-
-		if pastClose.IsZero() {
-			// No cached close that far back — omit the key rather than report a
+		// PriceSyncService walks back no further than this from the same target, so
+		// an older close belongs to another checkpoint. Compared as ISO dates: a
+		// scanned date is not at KST midnight.
+		oldest := datex.FromTime(target.Add(-benchmarkDepositLookback))
+		cached := s.getOnOrBefore(ctx, ticker, targetDate)
+		if cached == nil || cached.PriceDate.ISO() < oldest.ISO() {
+			// No close near the target — omit the key rather than report a
 			// misleading 0, which callers cannot tell from a flat return.
 			continue
 		}
+		pastClose := cached.Price
 		rate := numeric.Wrap(
 			currentPrice.Sub(pastClose.Decimal).Div(pastClose.Decimal).Mul(hundred.Decimal),
 		)
@@ -134,7 +139,8 @@ func (s *PriceService) GetStockChangeRates(ctx context.Context, ticker string, p
 }
 
 // GetStockChangeSince returns rate-of-change (%) from the nearest cached close
-// at or before startDate to the current cached price.
+// at or before startDate to the current cached price, or nil when that close is
+// too old to stand for startDate.
 func (s *PriceService) GetStockChangeSince(ctx context.Context, ticker string, startDate datex.Date) *numeric.Decimal {
 	if s.stockPrices == nil || startDate.Time.IsZero() {
 		return nil
@@ -144,7 +150,7 @@ func (s *PriceService) GetStockChangeSince(ctx context.Context, ticker string, s
 		return nil
 	}
 	start := s.getOnOrBefore(ctx, ticker, startDate)
-	if start == nil || !start.Price.IsPositive() {
+	if start == nil || staleBenchmarkPrice(start.PriceDate, startDate) {
 		return nil
 	}
 	rate := numeric.Wrap(

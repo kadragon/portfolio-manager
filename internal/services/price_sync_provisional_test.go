@@ -70,24 +70,28 @@ func TestIsProvisionalQuote(t *testing.T) {
 	later := at(28, 12, 0)
 
 	cases := []struct {
-		name    string
-		date    datex.Date
-		updated time.Time
-		now     time.Time
-		want    bool
+		name     string
+		currency string
+		date     datex.Date
+		updated  time.Time
+		now      time.Time
+		want     bool
 	}{
-		{"quote saved the same day", wed, at(16, 13, 52), later, true},
-		{"same day in a legacy UTC timestamp", wed, at(16, 13, 52).UTC(), later, true},
-		{"UTC date still the price date, KST morning after", wed, at(17, 8, 30).UTC(), later, false},
-		{"next day while the US session is open", wed, at(17, 1, 0), later, true},
-		{"next morning after the US close", wed, at(17, 9, 0), later, false},
-		{"weeks later", wed, at(27, 9, 0), later, false},
-		{"today's own row", wed, at(16, 13, 52), at(16, 15, 0), false},
-		{"weekend row has no session to fetch", sat, at(19, 13, 52), later, false},
+		{"quote saved the same day", "USD", wed, at(16, 13, 52), later, true},
+		{"same day in a legacy UTC timestamp", "USD", wed, at(16, 13, 52).UTC(), later, true},
+		{"UTC date still the price date, KST morning after", "USD", wed, at(17, 8, 30).UTC(), later, false},
+		{"next day while the US session is open", "USD", wed, at(17, 1, 0), later, true},
+		{"next morning after the US close", "USD", wed, at(17, 9, 0), later, false},
+		{"weeks later", "USD", wed, at(27, 9, 0), later, false},
+		{"today's own row", "USD", wed, at(16, 13, 52), at(16, 15, 0), false},
+		{"weekend row has no session to fetch", "USD", sat, at(19, 13, 52), later, false},
+		{"KRW quote saved the same day", "KRW", wed, at(16, 13, 52), later, true},
+		{"KRW close fetched after midnight", "KRW", wed, at(17, 1, 0), later, false},
+		{"unknown currency after midnight", "", wed, at(17, 1, 0), later, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			sp := &models.StockPrice{PriceDate: tc.date, UpdatedAt: ktime.New(tc.updated)}
+			sp := &models.StockPrice{Currency: tc.currency, PriceDate: tc.date, UpdatedAt: ktime.New(tc.updated)}
 			if got := services.IsProvisionalQuoteForTest(sp, tc.now); got != tc.want {
 				t.Errorf("isProvisionalQuote = %v, want %v", got, tc.want)
 			}
@@ -247,5 +251,52 @@ func TestWeekendQuoteDoesNotCoverMondayDeposit(t *testing.T) {
 			t.Errorf("%s: %d calls for %s, want 1", ticker, got, holiday.ISO())
 		}
 		wantPrice(t, repo, ticker, datex.New(2025, time.October, 3), 50)
+	}
+}
+
+// A US daily bar fetched while New York is still trading is saved but is not a
+// close, and the dashboard passes over it. The sync has to judge it the same way:
+// store the close of the session before, or count the deposit date as unpriced.
+func TestSyncDoesNotCountOpenSessionBarAsClose(t *testing.T) {
+	// The repository stamps the real time, so the session is today or the next
+	// weekday and the sync's clock stands at 01:00 on the day after.
+	session := datex.FromTime(ktime.NowKST())
+	for session.Weekday() == time.Saturday || session.Weekday() == time.Sunday {
+		session = datex.FromTime(session.AddDate(0, 0, 1))
+	}
+	now := session.AddDate(0, 0, 1).Add(time.Hour)
+
+	noEarlierClose := map[string]bool{} // past the 31 days a close may stand in
+	for i := 1; i <= 40; i++ {
+		noEarlierClose[datex.FromTime(session.AddDate(0, 0, -i)).ISO()] = true
+	}
+	cases := []struct {
+		name         string
+		client       *trackingClient
+		wantUnpriced int
+	}{
+		{"earlier close available", &trackingClient{}, 0},
+		{"no earlier close", &trackingClient{histEmptyDates: noEarlierClose}, 5}, // one per benchmark ticker
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, repo, stocks, _, deposits := newSyncReposWithDB(t)
+			ctx := context.Background()
+			mustCreateDeposit(t, ctx, deposits, session)
+			svc := services.NewPriceSyncService(tc.client, repo, stocks, deposits)
+			svc.SetNowForTest(now)
+			if got := mustSyncOnce(t, ctx, svc).UnpricedBenchmarkDates; got != tc.wantUnpriced {
+				t.Errorf("UnpricedBenchmarkDates = %d, want %d", got, tc.wantUnpriced)
+			}
+
+			prices := services.NewPriceService(repo).WithTodayProvider(func() time.Time { return now })
+			wantRate := tc.wantUnpriced == 0
+			if got := prices.GetStockChangeSince(ctx, "SPY", session) != nil; got != wantRate {
+				t.Errorf("SPY rate present = %v, want %v", got, wantRate)
+			}
+			if _, got := prices.GetStockChangeRates(ctx, "SPY", []string{"1d"})["1d"]; got != wantRate {
+				t.Errorf("SPY 1d present = %v, want %v", got, wantRate)
+			}
+		})
 	}
 }

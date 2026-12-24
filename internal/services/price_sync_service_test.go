@@ -1411,3 +1411,22 @@ func TestPriceSyncServiceBatchedDepositRangeStaysWithinRowBudget(t *testing.T) {
 		}
 	}
 }
+
+// A current price that was fetched but not saved is lost, so the pass has to say so
+// rather than leave it to a log line (#245).
+func TestPriceSyncServiceCountsUnsavedCurrentPrices(t *testing.T) {
+	sqlDB, repo, stocks, _, deposits := newSyncReposWithDB(t)
+	svc := services.NewPriceSyncService(&trackingClient{}, repo, stocks, deposits)
+	ctx := context.Background()
+
+	if got := mustSyncOnce(t, ctx, svc).UnsavedPrices; got != 0 {
+		t.Fatalf("UnsavedPrices = %d on a clean run, want 0", got)
+	}
+	if _, err := sqlDB.ExecContext(ctx, `CREATE TRIGGER reject_spy BEFORE INSERT ON stock_prices
+		WHEN NEW.ticker = 'SPY' BEGIN SELECT RAISE(ABORT, 'simulated write failure'); END`); err != nil {
+		t.Fatalf("create trigger: %v", err)
+	}
+	if got := mustSyncOnce(t, ctx, svc).UnsavedPrices; got != 1 {
+		t.Errorf("UnsavedPrices = %d, want 1", got)
+	}
+}
