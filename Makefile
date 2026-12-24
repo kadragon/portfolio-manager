@@ -6,7 +6,7 @@ GOBIN := $(shell go env GOPATH)/bin
 
 ## Install code-generation tooling into $(GOBIN)
 go-tools:
-	go install github.com/sqlc-dev/sqlc/cmd/sqlc@latest
+	go install github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
 
 ## Regenerate sqlc query code
 go-gen:
