@@ -91,7 +91,8 @@ func NewPriceSyncService(
 // deposit date left unpriced is the one gap worth surfacing: timing-matched
 // returns are all-or-nothing per benchmark, so a single unpriced deposit blanks
 // the whole comparison, and price-sync would otherwise report plain success. A
-// date whose provisional quote could not be replaced counts too.
+// date whose provisional quote could not be replaced counts too, and so does one
+// skipped because the benchmark's current quote failed.
 type SyncResult struct {
 	UnpricedBenchmarkDates int
 }
@@ -124,23 +125,16 @@ func (s *PriceSyncService) SyncOnce(ctx context.Context) SyncResult {
 		if idx > 0 {
 			delay(ctx)
 		}
-		quote, err := s.client.GetPrice(target.ticker, preferredExchange)
-		if (err != nil || quote.Price <= 0) && ctx.Err() == nil {
-			// A single transient failure/empty response would otherwise leave this
-			// ticker stuck on its last saved price for the whole sync pass.
-			delay(ctx)
-			quote, err = s.client.GetPrice(target.ticker, preferredExchange)
-		}
-		if err != nil {
-			log.Printf("price sync: get price %s: %v", target.ticker, err)
-			continue
-		}
-		if quote.Price <= 0 {
-			continue
-		}
-
-		price, parseErr := numeric.FromString(fmt.Sprintf("%g", quote.Price))
-		if parseErr != nil || !price.IsPositive() {
+		quote, price, ok := s.currentQuote(ctx, target.ticker, preferredExchange)
+		if !ok {
+			// The historical closes are skipped along with the quote. A deposit date
+			// that fell on a market holiday counts even when an earlier close is
+			// cached: this pass could not confirm the market was shut.
+			for _, depositDate := range target.depositDates {
+				if !s.hasConfirmedClose(ctx, target.ticker, depositDate) {
+					result.UnpricedBenchmarkDates++
+				}
+			}
 			continue
 		}
 
@@ -189,6 +183,27 @@ func (s *PriceSyncService) SyncOnce(ctx context.Context) SyncResult {
 	}
 
 	return result
+}
+
+// currentQuote fetches ticker's current quote, retrying once: a single transient
+// failure or empty response would otherwise leave the ticker stuck on its last
+// saved price for the whole sync pass. ok is false when no usable price came back.
+func (s *PriceSyncService) currentQuote(ctx context.Context, ticker, preferredExchange string) (quote PriceQuote, price numeric.Decimal, ok bool) {
+	quote, err := s.client.GetPrice(ticker, preferredExchange)
+	if (err != nil || quote.Price <= 0) && ctx.Err() == nil {
+		delay(ctx)
+		quote, err = s.client.GetPrice(ticker, preferredExchange)
+	}
+	if err != nil {
+		log.Printf("price sync: get price %s: %v", ticker, err)
+		return PriceQuote{}, numeric.Decimal{}, false
+	}
+	price, err = numeric.FromString(fmt.Sprintf("%g", quote.Price))
+	if err != nil || !price.IsPositive() {
+		log.Printf("price sync: get price %s: no usable price (%g)", ticker, quote.Price)
+		return PriceQuote{}, numeric.Decimal{}, false
+	}
+	return quote, price, true
 }
 
 // backfillWindowDays keeps a single GetHistoricalRange call under KIS's ~100-row
