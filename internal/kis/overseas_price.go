@@ -3,7 +3,6 @@ package kis
 import (
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"strings"
 
 	"github.com/kadragon/portfolio-manager/internal/datex"
@@ -13,77 +12,32 @@ const overseasDateBufferDays = 7
 
 // OverseasPriceClient fetches current and historical prices for overseas stocks.
 type OverseasPriceClient struct {
-	HTTP      *http.Client
-	BaseURL   string
-	AppKey    string
-	AppSecret string
-	CustType  string
-	Env       string
-	Manager   *TokenManager
+	Session *Session
 }
 
 // FetchCurrentPrice calls HHDFS00000300 (overseas-price inquire) for ticker on excd exchange.
 // excd is the canonical code (e.g. "NASD", "NYSE", "AMEX"); converted to short form via shortExchangeCode.
 func (c *OverseasPriceClient) FetchCurrentPrice(excd, ticker string) (KisPriceQuote, error) {
-	trID, err := TrIDForEnv(c.Env, "HHDFS00000300", "HHDFS00000300")
+	trID, err := TrIDForEnv(c.Session.Env, "HHDFS00000300", "HHDFS00000300")
 	if err != nil {
 		return KisPriceQuote{}, err
 	}
-	token, err := c.Manager.GetToken()
+	resp, err := c.Session.get("/uapi/overseas-price/v1/quotations/price", trID, map[string]string{
+		"AUTH": "",
+		"EXCD": shortExchangeCode(excd),
+		"SYMB": ticker,
+	}, nil)
 	if err != nil {
-		return KisPriceQuote{}, err
+		return KisPriceQuote{}, fmt.Errorf("KIS price [%s@%s]: %w", ticker, excd, err)
 	}
-	body, err := GetWithRetry(
-		c.HTTP,
-		c.BaseURL+"/uapi/overseas-price/v1/quotations/price",
-		map[string]string{
-			"AUTH": "",
-			"EXCD": shortExchangeCode(excd),
-			"SYMB": ticker,
-		},
-		BuildHeaders(token, c.AppKey, c.AppSecret, trID, c.CustType),
-		c.Manager, c.AppKey, c.AppSecret, trID, c.CustType,
-	)
-	if err != nil {
-		return KisPriceQuote{}, err
-	}
-	if rtCd, msgCd, msg1 := ParseKISStatus(body); rtCd != "" && rtCd != "0" {
-		return KisPriceQuote{}, fmt.Errorf("KIS price [%s@%s] rt_cd=%s %s: %s", ticker, excd, rtCd, msgCd, msg1)
-	}
-	return ParseUSPrice(body, ticker, excd), nil
+	return ParseUSPrice(resp.body, ticker, excd), nil
 }
 
 // FetchHistoricalClose calls HHDFS76240000 (overseas dailyprice) for a past date.
 func (c *OverseasPriceClient) FetchHistoricalClose(excd, ticker string, targetDate datex.Date) (float64, error) {
-	trID, err := TrIDForEnv(c.Env, "HHDFS76240000", "HHDFS76240000")
+	body, err := c.fetchDaily(excd, ticker, targetDate)
 	if err != nil {
 		return 0, err
-	}
-	token, err := c.Manager.GetToken()
-	if err != nil {
-		return 0, err
-	}
-	// Set BYMD after targetDate so the target falls within the returned range.
-	bymd := targetDate.Time.AddDate(0, 0, overseasDateBufferDays)
-	body, err := GetWithRetry(
-		c.HTTP,
-		c.BaseURL+"/uapi/overseas-price/v1/quotations/dailyprice",
-		map[string]string{
-			"AUTH": "",
-			"EXCD": shortExchangeCode(excd),
-			"SYMB": ticker,
-			"GUBN": "0",
-			"BYMD": bymd.Format("20060102"),
-			"MODP": "0",
-		},
-		BuildHeaders(token, c.AppKey, c.AppSecret, trID, c.CustType),
-		nil, c.AppKey, c.AppSecret, trID, c.CustType,
-	)
-	if err != nil {
-		return 0, err
-	}
-	if rtCd, msgCd, msg1 := ParseKISStatus(body); rtCd != "" && rtCd != "0" {
-		return 0, fmt.Errorf("KIS dailyprice [%s@%s] rt_cd=%s %s: %s", ticker, excd, rtCd, msgCd, msg1)
 	}
 	return parseOverseasHistorical(body, targetDate.Time.Format("20060102")), nil
 }
@@ -93,35 +47,9 @@ func (c *OverseasPriceClient) FetchHistoricalClose(excd, ticker string, targetDa
 // end-anchor date (BYMD) and walks backward, so results after endDate are filtered client-side
 // and results are capped at whatever row count KIS returns per call (~100).
 func (c *OverseasPriceClient) FetchHistoricalRange(excd, ticker string, startDate, endDate datex.Date) ([]HistoricalPoint, error) {
-	trID, err := TrIDForEnv(c.Env, "HHDFS76240000", "HHDFS76240000")
+	body, err := c.fetchDaily(excd, ticker, endDate)
 	if err != nil {
 		return nil, err
-	}
-	token, err := c.Manager.GetToken()
-	if err != nil {
-		return nil, err
-	}
-	// Set BYMD after endDate so endDate itself falls within the returned range, same as FetchHistoricalClose.
-	bymd := endDate.Time.AddDate(0, 0, overseasDateBufferDays)
-	body, err := GetWithRetry(
-		c.HTTP,
-		c.BaseURL+"/uapi/overseas-price/v1/quotations/dailyprice",
-		map[string]string{
-			"AUTH": "",
-			"EXCD": shortExchangeCode(excd),
-			"SYMB": ticker,
-			"GUBN": "0",
-			"BYMD": bymd.Format("20060102"),
-			"MODP": "0",
-		},
-		BuildHeaders(token, c.AppKey, c.AppSecret, trID, c.CustType),
-		nil, c.AppKey, c.AppSecret, trID, c.CustType,
-	)
-	if err != nil {
-		return nil, err
-	}
-	if rtCd, msgCd, msg1 := ParseKISStatus(body); rtCd != "" && rtCd != "0" {
-		return nil, fmt.Errorf("KIS dailyprice [%s@%s] rt_cd=%s %s: %s", ticker, excd, rtCd, msgCd, msg1)
 	}
 	points := parseOverseasHistoricalRange(body)
 	filtered := make([]HistoricalPoint, 0, len(points))
@@ -132,6 +60,27 @@ func (c *OverseasPriceClient) FetchHistoricalRange(excd, ticker string, startDat
 		filtered = append(filtered, p)
 	}
 	return filtered, nil
+}
+
+// fetchDaily returns the raw daily prices for ticker on excd, anchored so that
+// lastDate itself falls within the returned range.
+func (c *OverseasPriceClient) fetchDaily(excd, ticker string, lastDate datex.Date) ([]byte, error) {
+	trID, err := TrIDForEnv(c.Session.Env, "HHDFS76240000", "HHDFS76240000")
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.Session.get("/uapi/overseas-price/v1/quotations/dailyprice", trID, map[string]string{
+		"AUTH": "",
+		"EXCD": shortExchangeCode(excd),
+		"SYMB": ticker,
+		"GUBN": "0",
+		"BYMD": lastDate.Time.AddDate(0, 0, overseasDateBufferDays).Format("20060102"),
+		"MODP": "0",
+	}, nil)
+	if err != nil {
+		return nil, fmt.Errorf("KIS dailyprice [%s@%s]: %w", ticker, excd, err)
+	}
+	return resp.body, nil
 }
 
 func parseOverseasHistoricalRange(data []byte) []HistoricalPoint {

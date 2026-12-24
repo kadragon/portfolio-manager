@@ -77,14 +77,14 @@ func TestNewReadOnlyMissingPathDoesNotCreateDatabase(t *testing.T) {
 }
 
 func TestResolveKisAuth(t *testing.T) {
-	defaultAuth := &kisAuth{appKey: "key-1"}
-	key2 := &kisAuth{appKey: "key-2"}
-	byKeyID := map[int64]*kisAuth{1: defaultAuth, 2: key2}
+	defaultAuth := &kis.Session{AppKey: "key-1"}
+	key2 := &kis.Session{AppKey: "key-2"}
+	byKeyID := map[int64]*kis.Session{1: defaultAuth, 2: key2}
 
 	cases := []struct {
 		name    string
 		keyID   *int64
-		want    *kisAuth
+		want    *kis.Session
 		wantLog bool
 	}{
 		{"nil keyID falls back to key 1", nil, defaultAuth, false},
@@ -122,7 +122,7 @@ func TestBuildKISOrderClient(t *testing.T) {
 	if auth == nil {
 		t.Fatal("expected KIS auth config")
 	}
-	c := &Container{kisAuthByKeyID: map[int64]*kisAuth{1: auth}}
+	c := &Container{kisAuthByKeyID: map[int64]*kis.Session{1: auth}}
 
 	client, err := c.BuildKISOrderClient(nil, "87654321", "01")
 	if err != nil {
@@ -134,11 +134,11 @@ func TestBuildKISOrderClient(t *testing.T) {
 	if client.Overseas.CANO != "87654321" || client.Overseas.AcntPrdtCd != "01" {
 		t.Errorf("Overseas CANO/AcntPrdtCd = %q/%q, want 87654321/01", client.Overseas.CANO, client.Overseas.AcntPrdtCd)
 	}
-	if client.Domestic.AppKey != auth.appKey || client.Overseas.AppKey != auth.appKey {
-		t.Error("order client did not inherit auth's AppKey")
+	if client.Domestic.Session != auth || client.Overseas.Session != auth {
+		t.Error("order client does not use the resolved KIS session")
 	}
 
-	if _, err := (&Container{kisAuthByKeyID: map[int64]*kisAuth{}}).BuildKISOrderClient(nil, "1", "2"); err == nil {
+	if _, err := (&Container{kisAuthByKeyID: map[int64]*kis.Session{}}).BuildKISOrderClient(nil, "1", "2"); err == nil {
 		t.Error("expected error when KIS is not configured at all")
 	}
 }
@@ -153,7 +153,7 @@ func setKISEnv(t *testing.T) {
 	t.Setenv("KIS_CUST_TYPE", "P")
 }
 
-func TestKISClientsShareTokenManager(t *testing.T) {
+func TestKISClientsShareSession(t *testing.T) {
 	setKISEnv(t)
 
 	auth := buildKISAuth()
@@ -164,20 +164,20 @@ func TestKISClientsShareTokenManager(t *testing.T) {
 	if !ok {
 		t.Fatal("expected unified price client")
 	}
-	balanceClient, ok := buildBalanceClient(auth).(*kis.DomesticBalanceClient)
+	balanceClient, ok := buildBalanceClient(auth, "12345678").(*kis.DomesticBalanceClient)
 	if !ok {
 		t.Fatal("expected domestic balance client")
 	}
 
-	manager := priceClient.Domestic.Manager
-	if manager == nil {
-		t.Fatal("price manager is nil")
+	if auth.Manager == nil {
+		t.Fatal("session token manager is nil")
 	}
-	if priceClient.Overseas.Manager != manager ||
-		priceClient.DomesticInfo.Manager != manager ||
-		priceClient.OverseasInfo.Manager != manager ||
-		balanceClient.Manager != manager {
-		t.Fatal("KIS clients do not share one token manager")
+	if priceClient.Domestic.Session != auth ||
+		priceClient.Overseas.Session != auth ||
+		priceClient.DomesticInfo.Session != auth ||
+		priceClient.OverseasInfo.Session != auth ||
+		balanceClient.Session != auth {
+		t.Fatal("KIS clients do not share one session")
 	}
 }
 

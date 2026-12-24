@@ -3,7 +3,6 @@ package kis
 import (
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"strings"
 )
 
@@ -53,13 +52,8 @@ func ClassifyOverseasAssetClass(prdtClsfName, etfRiskCd, etpTrackMul string) str
 
 // OverseasInfoClient fetches stock name and product info via overseas search-info.
 type OverseasInfoClient struct {
-	HTTP      *http.Client
-	BaseURL   string
-	AppKey    string
-	AppSecret string
-	TrID      string
-	CustType  string
-	Manager   *TokenManager
+	Session *Session
+	TrID    string
 }
 
 // FetchBasicInfo calls CTPF1702R (or env-configured tr_id) to look up overseas stock metadata.
@@ -69,38 +63,17 @@ func (c *OverseasInfoClient) FetchBasicInfo(excd, ticker string) (OverseasStockI
 	if prdtTypeCd == "" {
 		prdtTypeCd = "512"
 	}
-	token, err := c.Manager.GetToken()
+	resp, err := c.Session.get("/uapi/overseas-price/v1/quotations/search-info", c.TrID, map[string]string{
+		"PRDT_TYPE_CD": prdtTypeCd,
+		"PDNO":         ticker,
+	}, nil)
 	if err != nil {
-		return OverseasStockInfo{}, err
-	}
-	body, err := GetWithRetry(
-		c.HTTP,
-		c.BaseURL+"/uapi/overseas-price/v1/quotations/search-info",
-		map[string]string{
-			"PRDT_TYPE_CD": prdtTypeCd,
-			"PDNO":         ticker,
-		},
-		BuildHeaders(token, c.AppKey, c.AppSecret, c.TrID, c.CustType),
-		c.Manager, c.AppKey, c.AppSecret, c.TrID, c.CustType,
-	)
-	if err != nil {
-		return OverseasStockInfo{}, err
+		return OverseasStockInfo{}, fmt.Errorf("KIS overseas info %s: %w", ticker, err)
 	}
 
 	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(body, &raw); err != nil {
+	if err := json.Unmarshal(resp.body, &raw); err != nil {
 		return OverseasStockInfo{}, err
-	}
-
-	// Check for KIS business error.
-	var meta struct {
-		RtCd string `json:"rt_cd"`
-		Msg1 string `json:"msg1"`
-		Msg  string `json:"msg_cd"`
-	}
-	_ = json.Unmarshal(body, &meta)
-	if meta.RtCd != "" && meta.RtCd != "0" {
-		return OverseasStockInfo{}, fmt.Errorf("KIS overseas info [%s]: %s", meta.Msg, meta.Msg1)
 	}
 
 	output, err := extractOutputObject(raw)

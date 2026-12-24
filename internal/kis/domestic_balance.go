@@ -1,9 +1,7 @@
 package kis
 
 import (
-	"encoding/json"
 	"fmt"
-	"net/http"
 	"sort"
 	"strings"
 
@@ -14,26 +12,20 @@ import (
 
 // DomesticBalanceClient fetches domestic account balance from the KIS API.
 type DomesticBalanceClient struct {
-	HTTP      *http.Client
-	BaseURL   string
-	AppKey    string
-	AppSecret string
-	CustType  string
-	Env       string
-	Manager   *TokenManager
+	Session *Session
 }
 
 // FetchAccountSnapshot fetches cash balance and holdings via paginated KIS balance API.
 // Holdings in the returned snapshot are sorted by ticker (matches Python's sorted()).
 func (c *DomesticBalanceClient) FetchAccountSnapshot(cano, acntPrdtCd string) (models.KisAccountSnapshot, error) {
-	trID, err := balanceTrIDForEnv(c.Env)
+	trID, err := balanceTrIDForEnv(c.Session.Env)
 	if err != nil {
 		return models.KisAccountSnapshot{}, err
 	}
 
 	fk100 := ""
 	nk100 := ""
-	trCont := ""
+	var headers map[string]string
 	cashBalance := numeric.Zero
 	holdingQty := map[string]decimal.Decimal{} // ticker → aggregated qty
 	holdingName := map[string]string{}         // ticker → first seen name
@@ -52,35 +44,13 @@ func (c *DomesticBalanceClient) FetchAccountSnapshot(cano, acntPrdtCd string) (m
 			"CTX_AREA_FK100":        fk100,
 			"CTX_AREA_NK100":        nk100,
 		}
-		token, err := c.Manager.GetToken()
-		if err != nil {
-			return models.KisAccountSnapshot{}, err
-		}
-		headers := BuildHeaders(token, c.AppKey, c.AppSecret, trID, c.CustType)
-		if trCont != "" {
-			headers["tr_cont"] = trCont
-		}
-
-		body, respHeaders, err := GetWithRetryFull(
-			c.HTTP,
-			c.BaseURL+"/uapi/domestic-stock/v1/trading/inquire-balance",
-			params, headers,
-			c.Manager, c.AppKey, c.AppSecret, trID, c.CustType,
-		)
+		resp, err := c.Session.get("/uapi/domestic-stock/v1/trading/inquire-balance", trID, params, headers)
 		if err != nil {
 			return models.KisAccountSnapshot{}, err
 		}
 
-		var data map[string]any
-		if err := json.Unmarshal(body, &data); err != nil {
-			return models.KisAccountSnapshot{}, fmt.Errorf("kis balance: json unmarshal: %w", err)
-		}
-		if err := raiseBizError(data); err != nil {
-			return models.KisAccountSnapshot{}, err
-		}
-
-		output1 := toSliceOfMaps(data["output1"])
-		output2 := toSliceOfMaps(data["output2"])
+		output1 := toSliceOfMaps(resp.data["output1"])
+		output2 := toSliceOfMaps(resp.data["output2"])
 
 		for _, item := range output1 {
 			ticker := strings.TrimSpace(strVal(item, "pdno"))
@@ -105,13 +75,12 @@ func (c *DomesticBalanceClient) FetchAccountSnapshot(cano, acntPrdtCd string) (m
 			cashBalance = parseCashBalance(output2[0])
 		}
 
-		headerTrCont := respHeaders.Get("tr_cont")
-		if headerTrCont != "M" {
+		if resp.header.Get("tr_cont") != "M" {
 			break
 		}
-		fk100 = strings.TrimSpace(strVal(data, "ctx_area_fk100"))
-		nk100 = strings.TrimSpace(strVal(data, "ctx_area_nk100"))
-		trCont = "N"
+		fk100 = strings.TrimSpace(strVal(resp.data, "ctx_area_fk100"))
+		nk100 = strings.TrimSpace(strVal(resp.data, "ctx_area_nk100"))
+		headers = map[string]string{"tr_cont": "N"}
 	}
 
 	tickers := make([]string, 0, len(holdingQty))
@@ -140,16 +109,6 @@ func (c *DomesticBalanceClient) FetchAccountSnapshot(cano, acntPrdtCd string) (m
 
 func balanceTrIDForEnv(env string) (string, error) {
 	return TrIDForEnv(env, "TTTC8434R", "VTTC8434R")
-}
-
-func raiseBizError(data map[string]any) error {
-	rtCd := strings.TrimSpace(strVal(data, "rt_cd"))
-	if rtCd == "" || rtCd == "0" {
-		return nil
-	}
-	code := strings.TrimSpace(strVal(data, "msg_cd"))
-	msg := strings.TrimSpace(strVal(data, "msg1"))
-	return fmt.Errorf("KIS API error %s: %s", code, msg)
 }
 
 // parseCashBalance checks keys in order: prvs_rcdl_excc_amt (가수도정산금액, D+2 settled) →

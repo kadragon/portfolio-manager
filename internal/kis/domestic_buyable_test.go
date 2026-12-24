@@ -28,15 +28,7 @@ func TestDomesticBuyableClient_FetchBuyable(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	client := &DomesticBuyableClient{
-		HTTP:      srv.Client(),
-		BaseURL:   srv.URL,
-		AppKey:    "k",
-		AppSecret: "s",
-		CustType:  "P",
-		Env:       "real",
-		Manager:   makeManager(t, "token"),
-	}
+	client := &DomesticBuyableClient{Session: testSession(srv.Client(), srv.URL, "real", makeManager(t, "token"))}
 
 	got, err := client.FetchBuyable("12345678", "01", "005930", "70000", "00")
 	if err != nil {
@@ -73,15 +65,7 @@ func TestDomesticBuyableClient_FetchBuyable_DefaultsAndDemoTrID(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	client := &DomesticBuyableClient{
-		HTTP:      srv.Client(),
-		BaseURL:   srv.URL,
-		AppKey:    "k",
-		AppSecret: "s",
-		CustType:  "P",
-		Env:       "demo",
-		Manager:   makeManager(t, "token"),
-	}
+	client := &DomesticBuyableClient{Session: testSession(srv.Client(), srv.URL, "demo", makeManager(t, "token"))}
 
 	// Empty pdno/ordUnpr/ordDvsn -> cash-only query with defaults.
 	got, err := client.FetchBuyable("12345678", "01", "", "", "")
@@ -108,15 +92,7 @@ func TestDomesticBuyableClient_FetchBuyable_BizError(t *testing.T) {
 	}))
 	t.Cleanup(srv.Close)
 
-	client := &DomesticBuyableClient{
-		HTTP:      srv.Client(),
-		BaseURL:   srv.URL,
-		AppKey:    "k",
-		AppSecret: "s",
-		CustType:  "P",
-		Env:       "real",
-		Manager:   makeManager(t, "token"),
-	}
+	client := &DomesticBuyableClient{Session: testSession(srv.Client(), srv.URL, "real", makeManager(t, "token"))}
 
 	if _, err := client.FetchBuyable("12345678", "01", "", "", ""); err == nil {
 		t.Fatal("FetchBuyable: expected business error, got nil")

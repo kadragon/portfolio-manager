@@ -60,13 +60,16 @@ func TestLiveOverseasInfoSecurityGroup(t *testing.T) {
 		trID = "CTPF1702R"
 	}
 	ic := &OverseasInfoClient{
-		HTTP:      http.DefaultClient,
-		BaseURL:   baseURL,
-		AppKey:    appKey,
-		AppSecret: appSecret,
-		TrID:      trID,
-		CustType:  custType,
-		Manager:   mgr,
+		Session: &Session{
+			HTTP:      http.DefaultClient,
+			BaseURL:   baseURL,
+			AppKey:    appKey,
+			AppSecret: appSecret,
+			CustType:  custType,
+			Env:       env,
+			Manager:   mgr,
+		},
+		TrID: trID,
 	}
 
 	cases := []struct {

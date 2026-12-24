@@ -15,6 +15,7 @@ import (
 // an outage or a rate-limit rejection.
 func failingPriceServer(t *testing.T) (*httptest.Server, *TokenManager) {
 	t.Helper()
+	shortenRateLimitBackoff(t)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/oauth2/token") {
 			fmt.Fprint(w, `{"access_token":"tok","expires_in":86400}`)
@@ -38,10 +39,7 @@ func failingPriceServer(t *testing.T) (*httptest.Server, *TokenManager) {
 func TestGetHistoricalCloseReportsDomesticFailureAsError(t *testing.T) {
 	srv, mgr := failingPriceServer(t)
 	c := &UnifiedPriceClient{
-		Domestic: &DomesticPriceClient{
-			HTTP: srv.Client(), BaseURL: srv.URL, AppKey: "k", AppSecret: "s",
-			CustType: "P", Env: "real", Manager: mgr,
-		},
+		Domestic: &DomesticPriceClient{Session: testSession(srv.Client(), srv.URL, "real", mgr)},
 	}
 
 	price, err := c.GetHistoricalClose("005930", datex.New(2025, time.July, 8), "")
@@ -56,10 +54,7 @@ func TestGetHistoricalCloseReportsDomesticFailureAsError(t *testing.T) {
 func TestGetHistoricalCloseReportsOverseasFailureAsError(t *testing.T) {
 	srv, mgr := failingPriceServer(t)
 	c := &UnifiedPriceClient{
-		Overseas: &OverseasPriceClient{
-			HTTP: srv.Client(), BaseURL: srv.URL, AppKey: "k", AppSecret: "s",
-			CustType: "P", Env: "real", Manager: mgr,
-		},
+		Overseas: &OverseasPriceClient{Session: testSession(srv.Client(), srv.URL, "real", mgr)},
 	}
 
 	price, err := c.GetHistoricalClose("SPY", datex.New(2025, time.July, 8), "AMEX")
