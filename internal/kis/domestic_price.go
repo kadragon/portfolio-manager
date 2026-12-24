@@ -73,6 +73,8 @@ func (c *DomesticPriceClient) fetchDaily(ticker, start, end string) ([]byte, err
 	return resp.body, nil
 }
 
+// parseDomesticHistoricalRange keeps a dated row whose close is unusable, with
+// Price 0: dropping it would make a session look like a market closure.
 func parseDomesticHistoricalRange(data []byte) []HistoricalPoint {
 	var raw map[string]json.RawMessage
 	if json.Unmarshal(data, &raw) != nil {
@@ -96,11 +98,7 @@ func parseDomesticHistoricalRange(data []byte) []HistoricalPoint {
 		if err != nil {
 			continue
 		}
-		price := parseDomesticClose(item)
-		if price <= 0 {
-			continue
-		}
-		points = append(points, HistoricalPoint{Date: d, Price: price})
+		points = append(points, HistoricalPoint{Date: d, Price: parseDomesticClose(item)})
 	}
 	return points
 }

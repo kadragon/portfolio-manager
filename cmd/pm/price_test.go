@@ -3,10 +3,14 @@ package main
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"io"
+	"os"
 	"testing"
 
 	"github.com/kadragon/portfolio-manager/internal/datex"
 	"github.com/kadragon/portfolio-manager/internal/numeric"
+	"github.com/kadragon/portfolio-manager/internal/services"
 )
 
 func TestPriceListRequiresTicker(t *testing.T) {
@@ -174,5 +178,93 @@ func TestPriceListRejectsFromAfterTo(t *testing.T) {
 	err := runPrice(ctx, c, []string{"list", "-ticker", "005930", "-from", "2026-02-01", "-to", "2026-01-01"})
 	if err == nil {
 		t.Fatal("expected error when -from is after -to")
+	}
+}
+
+// captureStdout returns what fn prints. The output must fit the pipe buffer.
+func captureStdout(t *testing.T, fn func()) string {
+	t.Helper()
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("os.Pipe: %v", err)
+	}
+	defer func() { _ = reader.Close() }()
+	stdout := os.Stdout
+	os.Stdout = writer
+	defer func() { os.Stdout = stdout }()
+	fn()
+	_ = writer.Close()
+	out, err := io.ReadAll(reader)
+	if err != nil {
+		t.Fatalf("read stdout: %v", err)
+	}
+	return string(out)
+}
+
+// closedDayClient lists sessions on 2025-12-31 and 2026-01-02 only.
+type closedDayClient struct{ services.PriceClient }
+
+func (closedDayClient) GetHistoricalRange(string, datex.Date, datex.Date, string) ([]services.HistoricalPricePoint, error) {
+	return []services.HistoricalPricePoint{
+		{Date: datex.New(2025, 12, 31), Price: 10},
+		{Date: datex.New(2026, 1, 2), Price: 10},
+	}, nil
+}
+
+func TestPriceRepairDeletesOnlyWithConfirm(t *testing.T) {
+	ctx := context.Background()
+	c := newStockContainer(t)
+	c.PriceSync = services.NewPriceSyncService(closedDayClient{}, c.StockPrices, c.Stocks, c.Deposits)
+	holiday := datex.New(2026, 1, 1)
+	p, _ := numeric.FromString("100")
+	if _, err := c.StockPrices.Save(ctx, "AAPL", holiday, p, "USD", "Apple Inc.", sql.NullString{}); err != nil {
+		t.Fatalf("seed price: %v", err)
+	}
+
+	for _, tt := range []struct {
+		args   []string
+		status string
+		stored bool
+	}{
+		{[]string{"repair"}, "dry_run", true},
+		{[]string{"repair", "-confirm"}, "repaired", false},
+	} {
+		out := captureStdout(t, func() {
+			if err := runPrice(ctx, c, tt.args); err != nil {
+				t.Fatalf("price %v: %v", tt.args, err)
+			}
+		})
+		var got struct {
+			Status  string
+			Corrupt []services.SuspectClose
+		}
+		if err := json.Unmarshal([]byte(out), &got); err != nil {
+			t.Fatalf("decode %q: %v", out, err)
+		}
+		if got.Status != tt.status || len(got.Corrupt) != 1 {
+			t.Fatalf("price %v = %+v, want status %s with one row", tt.args, got, tt.status)
+		}
+		row := got.Corrupt[0]
+		if row.Ticker != "AAPL" || row.Date != "2026-01-01" || row.Price != "100" || row.Reason == "" || row.Deleted == tt.stored {
+			t.Errorf("price %v row = %+v", tt.args, row)
+		}
+		stored, err := c.StockPrices.GetByTickerAndDate(ctx, "AAPL", holiday)
+		if err != nil {
+			t.Fatalf("get price: %v", err)
+		}
+		if (stored != nil) != tt.stored {
+			t.Errorf("after price %v: stored = %v, want %v", tt.args, stored != nil, tt.stored)
+		}
+	}
+}
+
+func TestPriceRepairRejectsBadInvocation(t *testing.T) {
+	ctx := context.Background()
+	c := newStockContainer(t)
+	if err := runPrice(ctx, c, []string{"repair"}); err == nil {
+		t.Error("expected error when KIS is not configured")
+	}
+	if err := runPrice(ctx, c, []string{"repair", "confirm"}); err == nil {
+		t.Error("expected error for a stray argument")
 	}
 }

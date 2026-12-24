@@ -170,6 +170,9 @@ WHERE ticker = sqlc.arg(ticker)
 ORDER BY price_date DESC
 LIMIT sqlc.arg(row_limit);
 
+-- name: ListAllStockPrices :many
+SELECT * FROM stock_prices ORDER BY ticker, price_date;
+
 -- name: DeleteStockPriceByTickerAndDate :execrows
 DELETE FROM stock_prices WHERE ticker = ? AND price_date = ?;
 

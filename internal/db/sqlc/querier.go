@@ -45,6 +45,7 @@ type Querier interface {
 	ListAccounts(ctx context.Context) ([]Account, error)
 	// Phase 6 queries.
 	ListAllHoldings(ctx context.Context) ([]Holding, error)
+	ListAllStockPrices(ctx context.Context) ([]StockPrice, error)
 	ListAllStocks(ctx context.Context) ([]Stock, error)
 	ListDeposits(ctx context.Context) ([]Deposit, error)
 	ListGroups(ctx context.Context) ([]Group, error)
