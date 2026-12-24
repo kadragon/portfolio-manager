@@ -548,12 +548,27 @@ func TestParseDomesticHistoricalExactMatch(t *testing.T) {
 	}
 }
 
-func TestParseDomesticHistoricalFallback(t *testing.T) {
-	// No exact match — returns first item
-	data := []byte(`{"output2":[{"stck_bsop_date":"20231231","stck_clpr":"72000"}]}`)
-	price := parseDomesticHistorical(data, "20240101")
-	if price != 72000.0 {
-		t.Errorf("price = %v, want 72000.0", price)
+// A date the market did not trade on has no row of its own. Answering with another
+// day's close would make price sync store it under the holiday (#227).
+func TestParseDomesticHistoricalNoMatchReturnsZero(t *testing.T) {
+	cases := map[string]string{
+		"earlier rows only": `{"output2":[{"stck_bsop_date":"20231229","stck_clpr":"72000"},{"stck_bsop_date":"20231228","stck_clpr":"71000"}]}`,
+		"output key":        `{"output":[{"stck_bsop_date":"20231229","stck_clpr":"72000"}]}`,
+		"single object":     `{"output2":{"stck_bsop_date":"20231229","stck_clpr":"72000"}}`,
+	}
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			if price := parseDomesticHistorical([]byte(body), "20240101"); price != 0 {
+				t.Errorf("price = %v, want 0", price)
+			}
+		})
+	}
+}
+
+func TestParseDomesticHistoricalSingleObjectMatch(t *testing.T) {
+	data := []byte(`{"output2":{"stck_bsop_date":"20240102","stck_clpr":"73000"}}`)
+	if price := parseDomesticHistorical(data, "20240102"); price != 73000.0 {
+		t.Errorf("price = %v, want 73000.0", price)
 	}
 }
 
@@ -1173,11 +1188,26 @@ func TestParseOverseasHistoricalExactMatch(t *testing.T) {
 	}
 }
 
-func TestParseOverseasHistoricalFallback(t *testing.T) {
-	data := []byte(`{"output2":[{"xymd":"20231231","clos":"194.00"}]}`)
-	price := parseOverseasHistorical(data, "20240101")
-	if price != 194.0 {
-		t.Errorf("price = %v, want 194.0", price)
+// The request anchors a week past the target, so on a holiday the first row is a
+// close from after the requested date (#227).
+func TestParseOverseasHistoricalNoMatchReturnsZero(t *testing.T) {
+	cases := map[string]string{
+		"rows around the date": `{"output2":[{"xymd":"20240108","clos":"199.00"},{"xymd":"20240102","clos":"195.00"},{"xymd":"20231229","clos":"194.00"}]}`,
+		"single object":        `{"output2":{"xymd":"20240108","clos":"199.00"}}`,
+	}
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			if price := parseOverseasHistorical([]byte(body), "20240101"); price != 0 {
+				t.Errorf("price = %v, want 0", price)
+			}
+		})
+	}
+}
+
+func TestParseOverseasHistoricalSingleObjectMatch(t *testing.T) {
+	data := []byte(`{"output2":{"xymd":"20240102","clos":"195.00"}}`)
+	if price := parseOverseasHistorical(data, "20240102"); price != 195.0 {
+		t.Errorf("price = %v, want 195.0", price)
 	}
 }
 

@@ -32,6 +32,7 @@ func (c *DomesticPriceClient) FetchCurrentPrice(fidCondMrktDivCode, ticker strin
 }
 
 // FetchHistoricalClose calls FHKST03010100 (inquire-daily-itemchartprice) for a past date.
+// It returns 0 when KIS has no row for that exact date.
 func (c *DomesticPriceClient) FetchHistoricalClose(ticker string, targetDate datex.Date) (float64, error) {
 	target := targetDate.Time.Format("20060102")
 	body, err := c.fetchDaily(ticker, targetDate.Time.AddDate(0, 0, -domesticDateBufferDays).Format("20060102"), target)
@@ -123,20 +124,18 @@ func parseDomesticHistorical(data []byte, targetStr string) float64 {
 		// Single-object fallback
 		var single map[string]string
 		if json.Unmarshal(blob, &single) == nil {
-			return parseDomesticClose(single)
+			items = []map[string]string{single}
+			break
 		}
 	}
 
-	// Find the exact target date.
 	for _, item := range items {
 		if item["stck_bsop_date"] == targetStr {
 			return parseDomesticClose(item)
 		}
 	}
-	// Fallback to most-recent available.
-	if len(items) > 0 {
-		return parseDomesticClose(items[0])
-	}
+	// No row for the date: the market was shut. Another row's close belongs to
+	// another day, so the caller decides whether to walk back.
 	return 0
 }
 

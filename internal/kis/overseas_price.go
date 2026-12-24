@@ -34,6 +34,7 @@ func (c *OverseasPriceClient) FetchCurrentPrice(excd, ticker string) (KisPriceQu
 }
 
 // FetchHistoricalClose calls HHDFS76240000 (overseas dailyprice) for a past date.
+// It returns 0 when KIS has no row for that exact date.
 func (c *OverseasPriceClient) FetchHistoricalClose(excd, ticker string, targetDate datex.Date) (float64, error) {
 	body, err := c.fetchDaily(excd, ticker, targetDate)
 	if err != nil {
@@ -131,9 +132,7 @@ func parseOverseasHistorical(data []byte, targetStr string) float64 {
 			return parseFloat(strings.TrimSpace(item["clos"]))
 		}
 	}
-	// Fallback to most-recent available.
-	if len(items) > 0 {
-		return parseFloat(strings.TrimSpace(items[0]["clos"]))
-	}
+	// No row for the date: the market was shut. Another row's close belongs to
+	// another day, so the caller decides whether to walk back.
 	return 0
 }
