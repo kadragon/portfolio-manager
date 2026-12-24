@@ -141,111 +141,17 @@ func main() {
 			log.Fatal(err)
 		}
 
-	case "modify":
-		// Fetch the order being changed so the preview shows what it IS, not
-		// just what it will become — without this, a human confirming -yes
-		// has nothing to compare the new quantity/price against and can't
-		// catch a fat-finger typo (e.g. 5 vs 50). Fetching also fails fast if
-		// orderId doesn't exist, before ever calling ModifyOrder.
-		current, err := c.TossClient.GetOrder(ctx, accountSeq, *orderID)
-		if err != nil {
-			log.Fatalf("look up current order before modify: %v", err)
+	default:
+		if err := runManageOrder(ctx, c.TossClient, *action, *account, accountSeq, orderFlags{
+			orderID: *orderID, conditionalOrderID: *conditionalOrderID,
+			orderType: *orderType, quantity: *quantity, price: *price,
+			symbol: *symbol, condType: *condType,
+			expireDate: *expireDate, clientOrderID: *clientOrderID,
+			first: first, second: second,
+			confirmHighValueOrder: *confirmHighValueOrder, yes: *yes,
+		}); err != nil {
+			log.Fatal(err)
 		}
-		req, err := buildModifyRequest(*orderType, *quantity, *price, *confirmHighValueOrder)
-		if err != nil {
-			log.Fatalf("validate modify: %v", err)
-		}
-		if !*yes {
-			printDryRun("modify", *account, accountSeq, map[string]any{"orderId": *orderID, "currentOrder": current, "proposedChange": req})
-			return
-		}
-		resp, err := c.TossClient.ModifyOrder(ctx, accountSeq, *orderID, req)
-		if err != nil {
-			log.Fatalf("modify order: %v", orderError(*action, err))
-		}
-		printJSON(resp)
-
-	case "cancel":
-		// Same rationale as modify: show what's actually being canceled
-		// (symbol/side/quantity/status) rather than a bare opaque orderId,
-		// and fail fast if it doesn't exist.
-		current, err := c.TossClient.GetOrder(ctx, accountSeq, *orderID)
-		if err != nil {
-			log.Fatalf("look up current order before cancel: %v", err)
-		}
-		if !*yes {
-			printDryRun("cancel", *account, accountSeq, map[string]any{"orderId": *orderID, "currentOrder": current})
-			return
-		}
-		resp, err := c.TossClient.CancelOrder(ctx, accountSeq, *orderID)
-		if err != nil {
-			log.Fatalf("cancel order: %v", orderError(*action, err))
-		}
-		printJSON(resp)
-
-	case "create-conditional":
-		req := toss.ConditionalOrderCreateRequest{
-			Symbol:                strings.ToUpper(strings.TrimSpace(*symbol)),
-			Type:                  strings.ToUpper(strings.TrimSpace(*condType)),
-			Quantity:              strings.TrimSpace(*quantity),
-			OrderType:             strings.ToUpper(strings.TrimSpace(*orderType)),
-			ClientOrderID:         strings.TrimSpace(*clientOrderID),
-			ExpireDate:            strings.TrimSpace(*expireDate),
-			First:                 first,
-			Second:                second,
-			ConfirmHighValueOrder: *confirmHighValueOrder,
-		}
-		if !*yes {
-			printDryRun("create-conditional", *account, accountSeq, map[string]any{"request": req})
-			return
-		}
-		resp, err := c.TossClient.CreateConditionalOrder(ctx, accountSeq, req)
-		if err != nil {
-			log.Fatalf("create conditional order: %v", orderError(*action, err))
-		}
-		printJSON(resp)
-
-	case "modify-conditional":
-		// Same rationale as "modify": show the existing watch/trigger state
-		// before overwriting it, and fail fast if the ID doesn't exist.
-		current, err := c.TossClient.GetConditionalOrder(ctx, accountSeq, *conditionalOrderID)
-		if err != nil {
-			log.Fatalf("look up current conditional order before modify: %v", err)
-		}
-		req := toss.ConditionalOrderModifyRequest{
-			Type:                  strings.ToUpper(strings.TrimSpace(*condType)),
-			Quantity:              strings.TrimSpace(*quantity),
-			OrderType:             strings.ToUpper(strings.TrimSpace(*orderType)),
-			ExpireDate:            strings.TrimSpace(*expireDate),
-			First:                 first,
-			Second:                second,
-			ConfirmHighValueOrder: *confirmHighValueOrder,
-		}
-		if !*yes {
-			printDryRun("modify-conditional", *account, accountSeq, map[string]any{"conditionalOrderId": *conditionalOrderID, "currentConditionalOrder": current, "proposedChange": req})
-			return
-		}
-		resp, err := c.TossClient.ModifyConditionalOrder(ctx, accountSeq, *conditionalOrderID, req)
-		if err != nil {
-			log.Fatalf("modify conditional order: %v", orderError(*action, err))
-		}
-		printJSON(resp)
-
-	case "cancel-conditional":
-		// Same rationale as "cancel": show what's actually being canceled
-		// (symbol/type/trigger conditions/status), not a bare opaque ID.
-		current, err := c.TossClient.GetConditionalOrder(ctx, accountSeq, *conditionalOrderID)
-		if err != nil {
-			log.Fatalf("look up current conditional order before cancel: %v", err)
-		}
-		if !*yes {
-			printDryRun("cancel-conditional", *account, accountSeq, map[string]any{"conditionalOrderId": *conditionalOrderID, "currentConditionalOrder": current})
-			return
-		}
-		if err := c.TossClient.CancelConditionalOrder(ctx, accountSeq, *conditionalOrderID); err != nil {
-			log.Fatalf("cancel conditional order: %v", orderError(*action, err))
-		}
-		fmt.Printf("conditional order %s canceled\n", *conditionalOrderID)
 	}
 }
 
