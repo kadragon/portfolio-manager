@@ -89,6 +89,19 @@ func (r *StockPriceRepository) ListByTickerRange(ctx context.Context, ticker str
 	return prices, nil
 }
 
+// ListAll returns every cached price, ordered by ticker and then date.
+func (r *StockPriceRepository) ListAll(ctx context.Context) ([]models.StockPrice, error) {
+	rows, err := r.q.ListAllStockPrices(ctx)
+	if err != nil {
+		return nil, err
+	}
+	prices := make([]models.StockPrice, len(rows))
+	for i, row := range rows {
+		prices[i] = toStockPrice(row)
+	}
+	return prices, nil
+}
+
 // Delete removes one cached close and reports whether a row existed.
 func (r *StockPriceRepository) Delete(ctx context.Context, ticker string, priceDate datex.Date) (bool, error) {
 	count, err := r.q.DeleteStockPriceByTickerAndDate(ctx, sqlc.DeleteStockPriceByTickerAndDateParams{

@@ -11,11 +11,12 @@ import (
 	"github.com/kadragon/portfolio-manager/internal/datex"
 	"github.com/kadragon/portfolio-manager/internal/ktime"
 	"github.com/kadragon/portfolio-manager/internal/numeric"
+	"github.com/kadragon/portfolio-manager/internal/services"
 )
 
 func runPrice(ctx context.Context, c *container.Container, args []string) error {
 	if len(args) == 0 {
-		return fmt.Errorf("usage: pm price list|set|delete [flags]")
+		return fmt.Errorf("usage: pm price list|set|delete|repair [flags]")
 	}
 	verb, rest := args[0], args[1:]
 	switch verb {
@@ -25,6 +26,8 @@ func runPrice(ctx context.Context, c *container.Container, args []string) error 
 		return priceSet(ctx, c, rest)
 	case "delete":
 		return priceDelete(ctx, c, rest)
+	case "repair":
+		return priceRepair(ctx, c, rest)
 	default:
 		return fmt.Errorf("unknown price verb %q", verb)
 	}
@@ -129,6 +132,43 @@ func priceDelete(ctx context.Context, c *container.Container, args []string) err
 		return fmt.Errorf("cached stock price %s on %s not found", ticker, priceDate.ISO())
 	}
 	return printJSON(map[string]string{"status": "deleted", "ticker": ticker, "date": priceDate.ISO()})
+}
+
+// priceRepair lists closes stored under dates their market did not trade on, and
+// deletes them only when -confirm carries the approval code of a dry run that found
+// the same rows. The result is printed even when a delete fails
+// partway, because it is the only record of the values already removed.
+func priceRepair(ctx context.Context, c *container.Container, args []string) error {
+	fs := flag.NewFlagSet("pm price repair", flag.ContinueOnError)
+	confirm := fs.String("confirm", "", "approval code printed by the dry run; deletes exactly the rows it listed")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	if c.PriceSync == nil {
+		return fmt.Errorf("KIS price sync service not configured (.env KIS_APP_KEY/KIS_APP_SECRET)")
+	}
+
+	result, repairErr := c.PriceSync.RepairNonTradingCloses(ctx, *confirm)
+	status := "dry_run"
+	switch {
+	case repairErr != nil:
+		status = "failed"
+	case *confirm != "":
+		status = "repaired"
+	}
+	if err := printJSON(struct {
+		Status string `json:"status"`
+		services.RepairResult
+	}{status, result}); err != nil {
+		return err
+	}
+	if repairErr != nil {
+		return fmt.Errorf("price repair: %w", repairErr)
+	}
+	return nil
 }
 
 // priceList reads already-cached daily closes for one ticker from stock_prices —

@@ -99,7 +99,7 @@ resources:
   classify-stocks  backfill asset_class via KIS
   dashboard        [-no-change-rates] [-sort {value,1d,1m,6m,1y}] [-asc] [-benchmark-mode {lump-sum,timing-matched}]   (portfolio summary)
   snapshot         -fx RATE [-stale-days N]   (rebalance-plan snapshot: holdings valued + grouped, JSON)
-  price            list -ticker T [-from DATE] [-to DATE] [-limit N] | set -ticker T -date DATE -price P [-currency C -name N -exchange E] | delete -ticker T -date DATE
+  price            list -ticker T [-from DATE] [-to DATE] [-limit N] | set -ticker T -date DATE -price P [-currency C -name N -exchange E] | delete -ticker T -date DATE | repair [-confirm APPROVAL]
   order-execution  list [-limit N] [-ticker T] [-status STATUS]   (read append-only order history)
   price-sync       refresh stock prices once
   price-backfill   -ticker T -from YYYY-MM-DD -to YYYY-MM-DD   (backfill historical closes for one ticker)

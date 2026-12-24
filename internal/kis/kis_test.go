@@ -599,6 +599,19 @@ func TestParseDomesticHistoricalRangeFallsBackToOutput(t *testing.T) {
 	}
 }
 
+// A dated row without a usable close must stay visible: dropping it would make the
+// session look like a market closure.
+func TestParseHistoricalRangeKeepsDatedRowWithoutClose(t *testing.T) {
+	for name, points := range map[string][]HistoricalPoint{
+		"domestic": parseDomesticHistoricalRange([]byte(`{"output2":[{"stck_bsop_date":"20240102","stck_clpr":""},{"stck_bsop_date":"","stck_clpr":"1"}]}`)),
+		"overseas": parseOverseasHistoricalRange([]byte(`{"output2":[{"xymd":"20240102","clos":""},{"xymd":"","clos":"1"}]}`)),
+	} {
+		if len(points) != 1 || points[0].Date.ISO() != "2024-01-02" || points[0].Price != 0 {
+			t.Errorf("%s points = %+v, want only 2024-01-02 with price 0", name, points)
+		}
+	}
+}
+
 func TestParseDomesticHistoricalRangeEmpty(t *testing.T) {
 	data := []byte(`{"output2":[]}`)
 	points := parseDomesticHistoricalRange(data)

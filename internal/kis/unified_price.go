@@ -3,6 +3,7 @@ package kis
 import (
 	"fmt"
 	"log"
+	"slices"
 
 	"github.com/kadragon/portfolio-manager/internal/datex"
 	"github.com/kadragon/portfolio-manager/internal/services"
@@ -177,7 +178,8 @@ func (c *UnifiedPriceClient) getOverseasHistoricalRange(ticker string, start, en
 			lastErr = err
 			continue
 		}
-		if len(points) > 0 {
+		// Rows without any usable close do not show that the ticker is listed here.
+		if slices.ContainsFunc(points, func(p HistoricalPoint) bool { return p.Price > 0 }) {
 			return toHistoricalPricePoints(points), nil
 		}
 	}

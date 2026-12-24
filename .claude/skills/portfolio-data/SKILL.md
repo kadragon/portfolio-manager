@@ -27,7 +27,7 @@ group     list | get -id | add -name -target | update -id [-name -target] | dele
 stock     list [-group] | get -id | add -group -ticker | update -id [-ticker -exchange -name -asset-class -security-group] | move -id -group | delete -id
 deposit   list | get -id | add -amount -date [-note] | update -id [-amount -date -note] | delete -id
 holding   list [-account -ticker T -brief] | get -id | add -account -stock -qty | add-by-ticker -account -ticker -qty | bulk -account -updates | update -id -qty | delete -id
-price     list -ticker T [-from DATE -to DATE -limit N] | set -ticker T -date DATE -price P [-currency C -name N -exchange E] | delete -ticker T -date DATE
+price     list -ticker T [-from DATE -to DATE -limit N] | set -ticker T -date DATE -price P [-currency C -name N -exchange E] | delete -ticker T -date DATE | repair [-confirm APPROVAL]
 order-execution list [-limit N] [-ticker T] [-status STATUS]
 dashboard [-no-change-rates] [-sort {value,1d,1m,6m,1y}] [-asc] [-benchmark-mode {lump-sum,timing-matched}]
 ```
@@ -91,6 +91,16 @@ without re-reading the full collection. Never guess or fabricate a UUID.
   gives you instead of post-processing the JSON.
 - `price set` corrects one cached daily close. For a new `(ticker,date)` row, `-currency` and
   `-name` are required; when updating an existing row, omitted metadata is preserved.
+- `price repair` lists closes stored under dates the ticker's market did not trade on (left by
+  syncs before #227 was fixed). It calls KIS for every ticker with stored history and is a dry run:
+  `corrupt` holds the rows to delete, `undetermined` the rows the broker data could not settle,
+  which it never changes. Show the user the dry run first and keep its output, which records the
+  old values. Only after they agree, run it with `-confirm <approval>`, using the `approval` code
+  from that dry run. It repeats the detection and deletes the `corrupt` rows only if they are the
+  same as in the dry run; otherwise it deletes nothing, and the new list needs a new approval. To
+  put a row back, use `price set` with its `ticker`, `date`, `price`, `currency`, `name` and
+  `exchange` (when `name` is empty, pass the ticker). Afterwards run `price-sync`
+  (→ portfolio-sync) to store the prior closes under their own dates.
 - `order-execution list` is read-only and intentionally omits the broker `RawResponse` payload.
 
 ## Presenting results
@@ -103,8 +113,10 @@ the user needs to reference an ID next.
 ## Confirm before destructive actions
 
 `delete` calls (especially `account delete`, which cascades and removes that account's
-holdings, and `price delete`, which removes one cached close) are not reversible from the CLI. Confirm with the user before running any
-`delete` — state what will be removed — the same way you would before any other irreversible
+holdings, and `price delete`, which removes one cached close) are not reversible from the CLI.
+`price repair -confirm` deletes many cached closes at once, and undoing it means re-entering each
+one with `price set`. Confirm with the user before running any of these — state what will be
+removed — the same way you would before any other irreversible
 action. `update`/`move`/`add` are low-risk (still editable afterward) and don't need the same
 level of ceremony, but do restate what you're about to run if the request was ambiguous.
 
