@@ -67,6 +67,7 @@ func TestIsProvisionalQuote(t *testing.T) {
 	}
 	wed := datex.New(2026, time.December, 16)
 	sat := datex.New(2026, time.December, 19)
+	sun := datex.New(2026, time.December, 20)
 	later := at(28, 12, 0)
 
 	cases := []struct {
@@ -84,7 +85,10 @@ func TestIsProvisionalQuote(t *testing.T) {
 		{"next morning after the US close", "USD", wed, at(17, 9, 0), later, false},
 		{"weeks later", "USD", wed, at(27, 9, 0), later, false},
 		{"today's own row", "USD", wed, at(16, 13, 52), at(16, 15, 0), false},
-		{"weekend row has no session to fetch", "USD", sat, at(19, 13, 52), later, false},
+		{"Saturday row saved while Friday's US session is open", "USD", sat, at(19, 1, 0), later, true},
+		{"Saturday row saved after Friday's US close", "USD", sat, at(19, 7, 0), later, false},
+		{"Sunday row saved just after midnight", "USD", sun, at(20, 0, 30), later, false},
+		{"KRW Saturday row saved after midnight", "KRW", sat, at(19, 1, 0), later, false},
 		{"KRW quote saved the same day", "KRW", wed, at(16, 13, 52), later, true},
 		{"KRW close fetched after midnight", "KRW", wed, at(17, 1, 0), later, false},
 		{"unknown currency after midnight", "", wed, at(17, 1, 0), later, true},
