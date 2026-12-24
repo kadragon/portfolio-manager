@@ -58,8 +58,10 @@ go run ./cmd/pm price-sync
 Runs one full price-sync pass across all stocks (current prices + any missing historical
 closes) and returns `{"status": "synced"}` on success — per-ticker fetch failures are logged
 internally, not surfaced as a command failure, so a "synced" result doesn't guarantee every
-single ticker actually updated. If a specific ticker still looks stale after this, that's a
-kis-debug question (price client / exchange routing), not something to retry blindly.
+single ticker actually updated. When the database cannot list the stocks or deposits, the
+command fails with an error and refreshes nothing. If a specific ticker still looks stale after
+this, that's a kis-debug question (price client / exchange routing), not something to retry
+blindly.
 
 There is no longer a background job doing this every 15 minutes — if the user or another skill
 (e.g. rebalance-plan) needs current prices, run this explicitly first.

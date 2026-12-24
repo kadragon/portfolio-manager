@@ -115,7 +115,7 @@ func TestProvisionalQuoteReplacedByRealClose(t *testing.T) {
 			seedQuote(t, sqlDB, repo, ticker, d)
 		}
 	}
-	svc.SyncOnce(ctx)
+	mustSyncOnce(t, ctx, svc)
 
 	for _, ticker := range tickers {
 		for _, d := range dates {
@@ -134,8 +134,8 @@ func TestConfirmedCloseFetchedOnlyOnce(t *testing.T) {
 	for _, ticker := range tickers {
 		seedQuote(t, sqlDB, repo, ticker, target)
 	}
-	svc.SyncOnce(context.Background())
-	svc.SyncOnce(context.Background())
+	mustSyncOnce(t, context.Background(), svc)
+	mustSyncOnce(t, context.Background(), svc)
 
 	for _, ticker := range tickers {
 		if got := client.histKeyCountFor(ticker, target); got != 1 {
@@ -164,7 +164,7 @@ func TestProvisionalQuoteKeptWithoutRealClose(t *testing.T) {
 			for _, ticker := range tickers {
 				seedQuote(t, sqlDB, repo, ticker, target)
 			}
-			svc.SyncOnce(context.Background())
+			mustSyncOnce(t, context.Background(), svc)
 
 			for _, ticker := range tickers {
 				if got := tc.client.histKeyCountFor(ticker, target); got != 1 {
@@ -189,7 +189,7 @@ func TestDepositPrefetchReplacesProvisionalQuotes(t *testing.T) {
 			seedQuote(t, sqlDB, repo, ticker, d)
 		}
 	}
-	services.NewPriceSyncService(client, repo, stocks, deposits).SyncOnce(ctx)
+	mustSyncOnce(t, ctx, services.NewPriceSyncService(client, repo, stocks, deposits))
 
 	for _, ticker := range timingMatchedTickers {
 		if got := client.rangeCallCount(ticker); got != 2 {
@@ -240,7 +240,7 @@ func TestWeekendQuoteDoesNotCoverMondayDeposit(t *testing.T) {
 	for _, ticker := range []string{"SPY", "226490"} {
 		seedQuote(t, sqlDB, repo, ticker, datex.New(2025, time.October, 5))
 	}
-	services.NewPriceSyncService(client, repo, stocks, deposits).SyncOnce(ctx)
+	mustSyncOnce(t, ctx, services.NewPriceSyncService(client, repo, stocks, deposits))
 
 	for _, ticker := range []string{"SPY", "226490"} {
 		if got := client.histKeyCountFor(ticker, holiday); got != 1 {

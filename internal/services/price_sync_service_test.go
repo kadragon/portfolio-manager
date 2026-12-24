@@ -168,6 +168,16 @@ func newSyncReposWithDB(t *testing.T) (*sql.DB, *repositories.StockPriceReposito
 		repositories.NewDepositRepository(q)
 }
 
+// mustSyncOnce runs one sync pass and fails the test when the pass reports an error.
+func mustSyncOnce(t *testing.T, ctx context.Context, svc *services.PriceSyncService) services.SyncResult {
+	t.Helper()
+	result, err := svc.SyncOnce(ctx)
+	if err != nil {
+		t.Fatalf("SyncOnce: %v", err)
+	}
+	return result
+}
+
 // mustCreateDeposit fails the test on a rejected insert. deposit_date carries a
 // unique index, so a discarded error silently leaves the sync with fewer deposits
 // than the test believes it set up — and the assertions then pass vacuously.
@@ -197,7 +207,7 @@ func TestPriceSyncServiceSavesCurrentPrice(t *testing.T) {
 		},
 	}
 	svc := services.NewPriceSyncService(client, priceRepo, stockRepo, depositRepo)
-	svc.SyncOnce(ctx)
+	mustSyncOnce(t, ctx, svc)
 
 	sp, err := priceRepo.GetLatestByTicker(ctx, "AAPL")
 	if err != nil {
@@ -223,7 +233,7 @@ func TestPriceSyncServiceSyncsBenchmarksWithoutStockRows(t *testing.T) {
 		},
 	}
 	svc := services.NewPriceSyncService(client, priceRepo, stockRepo, depositRepo)
-	svc.SyncOnce(ctx)
+	mustSyncOnce(t, ctx, svc)
 
 	for _, ticker := range []string{"SPY", "QQQ", "226490"} {
 		sp, err := priceRepo.GetLatestByTicker(ctx, ticker)
@@ -251,7 +261,7 @@ func TestPriceSyncServiceFetchesFirstDepositDateForBenchmarks(t *testing.T) {
 		},
 	}
 	svc := services.NewPriceSyncService(client, priceRepo, stockRepo, depositRepo)
-	svc.SyncOnce(ctx)
+	mustSyncOnce(t, ctx, svc)
 
 	for _, ticker := range []string{"SPY", "QQQ", "226490"} {
 		sp, err := priceRepo.GetByTickerAndDate(ctx, ticker, firstDepositDate)
@@ -285,7 +295,7 @@ func TestPriceSyncServiceSkipsFirstDepositDateForHeldStocks(t *testing.T) {
 		},
 	}
 	svc := services.NewPriceSyncService(client, priceRepo, stockRepo, depositRepo)
-	svc.SyncOnce(ctx)
+	mustSyncOnce(t, ctx, svc)
 
 	// Precondition: a benchmark did fetch the first-deposit date (guards against a
 	// wall-clock run where firstDepositDate collides with a base checkpoint).
@@ -324,7 +334,7 @@ func TestPriceSyncServiceHeldBenchmark(t *testing.T) {
 	mustCreateDeposit(t, ctx, deposits, first)
 	mustCreateDeposit(t, ctx, deposits, second)
 	client := &trackingClient{}
-	services.NewPriceSyncService(client, priceRepo, stocks, deposits).SyncOnce(ctx)
+	mustSyncOnce(t, ctx, services.NewPriceSyncService(client, priceRepo, stocks, deposits))
 	if !slices.Equal(client.priceCalls, []string{"226490", "SPY", "QQQ", "360750", "368590"}) {
 		t.Fatalf("unexpected quote sequence: %v", client.priceCalls)
 	}
@@ -356,7 +366,7 @@ func TestPriceSyncServiceFetchesEveryDepositDateForBenchmarks(t *testing.T) {
 		},
 	}
 	svc := services.NewPriceSyncService(client, priceRepo, stockRepo, depositRepo)
-	svc.SyncOnce(ctx)
+	mustSyncOnce(t, ctx, svc)
 
 	// The timing-matched proxies are the ones that replay every deposit; the
 	// dashboard-only benchmarks are covered by their own test below.
@@ -395,7 +405,7 @@ func TestPriceSyncServiceFetchesAdjustedDuplicateDepositDateOnce(t *testing.T) {
 		},
 	}
 	svc := services.NewPriceSyncService(client, priceRepo, stockRepo, depositRepo)
-	svc.SyncOnce(ctx)
+	mustSyncOnce(t, ctx, svc)
 
 	if got := client.histKeyCount(friday); got != 1 {
 		t.Errorf("GetHistoricalClose for SPY on %s called %d times, want 1", friday.ISO(), got)
@@ -431,7 +441,7 @@ func TestPriceSyncServiceSkipsDepositDatesForHeldStocks(t *testing.T) {
 		},
 	}
 	svc := services.NewPriceSyncService(client, priceRepo, stockRepo, depositRepo)
-	svc.SyncOnce(ctx)
+	mustSyncOnce(t, ctx, svc)
 
 	for _, d := range depositDates {
 		// Precondition: the benchmark did take this checkpoint (guards against a
@@ -472,7 +482,7 @@ func TestPriceSyncServiceWalksBackFromHolidayDepositDate(t *testing.T) {
 		histEmptyDates: map[string]bool{holiday.ISO(): true},
 	}
 	svc := services.NewPriceSyncService(client, priceRepo, stockRepo, depositRepo)
-	svc.SyncOnce(ctx)
+	mustSyncOnce(t, ctx, svc)
 
 	if sp, err := priceRepo.GetByTickerAndDate(ctx, "SPY", holiday); err != nil {
 		t.Fatalf("get SPY holiday price: %v", err)
@@ -510,7 +520,7 @@ func TestPriceSyncServiceBoundsHolidayWalkBack(t *testing.T) {
 		histEmptyDates: empty,
 	}
 	svc := services.NewPriceSyncService(client, priceRepo, stockRepo, depositRepo)
-	svc.SyncOnce(ctx)
+	mustSyncOnce(t, ctx, svc)
 
 	for i := 0; i < 90; i++ {
 		d := datex.FromTime(depositDate.Time.AddDate(0, 0, -i))
@@ -555,7 +565,7 @@ func TestPriceSyncServiceWalksBackOverHolidayCluster(t *testing.T) {
 		histEmptyDates: empty,
 	}
 	svc := services.NewPriceSyncService(client, priceRepo, stockRepo, depositRepo)
-	svc.SyncOnce(ctx)
+	mustSyncOnce(t, ctx, svc)
 
 	sp, err := priceRepo.GetByTickerAndDate(ctx, "360750", lastOpen)
 	if err != nil {
@@ -586,7 +596,7 @@ func TestPriceSyncServiceAsksForHolidayDepositDateOncePerSync(t *testing.T) {
 	}
 	svc := services.NewPriceSyncService(client, priceRepo, stockRepo, depositRepo)
 	for pass := 1; pass <= 2; pass++ {
-		if got := svc.SyncOnce(ctx).UnpricedBenchmarkDates; got != 0 {
+		if got := mustSyncOnce(t, ctx, svc).UnpricedBenchmarkDates; got != 0 {
 			t.Errorf("sync %d: UnpricedBenchmarkDates = %d, want 0", pass, got)
 		}
 		if got := client.histKeyCount(holiday); got != pass {
@@ -619,7 +629,7 @@ func TestPriceSyncServiceFetchesDepositCloseDespiteOlderCachedClose(t *testing.T
 	confirmHistoricalRows(t, sqlDB)
 
 	client := &trackingClient{}
-	services.NewPriceSyncService(client, repo, stocks, deposits).SyncOnce(ctx)
+	mustSyncOnce(t, ctx, services.NewPriceSyncService(client, repo, stocks, deposits))
 
 	for _, ticker := range tickers {
 		wantPrice(t, repo, ticker, deposit, 50)
@@ -641,7 +651,7 @@ func TestDepositPrefetchIgnoresOlderCachedCloses(t *testing.T) {
 	confirmHistoricalRows(t, sqlDB)
 
 	client := newClusteredDepositClient()
-	services.NewPriceSyncService(client, repo, stocks, deposits).SyncOnce(ctx)
+	mustSyncOnce(t, ctx, services.NewPriceSyncService(client, repo, stocks, deposits))
 
 	for _, ticker := range timingMatchedTickers {
 		if got := client.rangeCallCount(ticker); got != 2 {
@@ -672,7 +682,7 @@ func TestPriceSyncServiceDoesNotWalkBackOnFetchError(t *testing.T) {
 		histErrDates: map[string]bool{depositDate.ISO(): true},
 	}
 	svc := services.NewPriceSyncService(client, priceRepo, stockRepo, depositRepo)
-	svc.SyncOnce(ctx)
+	mustSyncOnce(t, ctx, svc)
 
 	for i := 1; i <= 14; i++ {
 		d := datex.FromTime(depositDate.Time.AddDate(0, 0, -i))
@@ -702,7 +712,7 @@ func TestPriceSyncServiceFetchesOnlyFirstDepositForDashboardBenchmarks(t *testin
 		},
 	}
 	svc := services.NewPriceSyncService(client, priceRepo, stockRepo, depositRepo)
-	svc.SyncOnce(ctx)
+	mustSyncOnce(t, ctx, svc)
 
 	// SPY is dashboard-only: first deposit yes, later deposit no.
 	if sp, _ := priceRepo.GetByTickerAndDate(ctx, "SPY", first); sp == nil {
@@ -734,7 +744,7 @@ func TestPriceSyncServiceSkipsHistoricalWhenPresent(t *testing.T) {
 	svc := services.NewPriceSyncService(client, priceRepo, stockRepo, depositRepo)
 
 	// First sync: fills current price + all 4 historical periods.
-	svc.SyncOnce(ctx)
+	mustSyncOnce(t, ctx, svc)
 	client.mu.Lock()
 	firstHistCalls := len(client.histCalls)
 	client.mu.Unlock()
@@ -744,7 +754,7 @@ func TestPriceSyncServiceSkipsHistoricalWhenPresent(t *testing.T) {
 	client.mu.Lock()
 	client.histCalls = nil
 	client.mu.Unlock()
-	svc.SyncOnce(ctx)
+	mustSyncOnce(t, ctx, svc)
 
 	client.mu.Lock()
 	secondHistCalls := len(client.histCalls)
@@ -771,7 +781,7 @@ func TestPriceSyncServiceSkipsZeroPrice(t *testing.T) {
 		},
 	}
 	svc := services.NewPriceSyncService(client, priceRepo, stockRepo, depositRepo)
-	svc.SyncOnce(ctx)
+	mustSyncOnce(t, ctx, svc)
 
 	sp, _ := priceRepo.GetLatestByTicker(ctx, "ZERO")
 	if sp != nil {
@@ -819,7 +829,7 @@ func TestPriceSyncServiceRetriesTransientFailure(t *testing.T) {
 
 	client := &flakyClient{quote: services.PriceQuote{Symbol: "VYM", Price: 118.5, Currency: "USD", Exchange: "AMEX"}}
 	svc := services.NewPriceSyncService(client, priceRepo, stockRepo, depositRepo)
-	svc.SyncOnce(ctx)
+	mustSyncOnce(t, ctx, svc)
 
 	client.mu.Lock()
 	vymCalls := client.callsFor["VYM"]
@@ -842,7 +852,7 @@ func TestPriceSyncServiceEmptyStockListStillSyncsBenchmarks(t *testing.T) {
 
 	client := &trackingClient{}
 	svc := services.NewPriceSyncService(client, priceRepo, stockRepo, depositRepo)
-	svc.SyncOnce(ctx)
+	mustSyncOnce(t, ctx, svc)
 
 	client.mu.Lock()
 	called := make(map[string]bool, len(client.priceCalls))
@@ -998,9 +1008,66 @@ func TestPriceSyncServiceReportsUnpricedBenchmarkDates(t *testing.T) {
 	}
 	svc := services.NewPriceSyncService(client, priceRepo, stockRepo, depositRepo)
 
-	if got := svc.SyncOnce(ctx).UnpricedBenchmarkDates; got == 0 {
+	if got := mustSyncOnce(t, ctx, svc).UnpricedBenchmarkDates; got == 0 {
 		t.Error("UnpricedBenchmarkDates = 0 with no close available, want a non-zero count")
 	}
+}
+
+// Without the stock or deposit list the pass does not know what to refresh, so it
+// must fail before spending any KIS call instead of reading as a complete run (#241).
+func TestPriceSyncServiceReturnsErrorWhenListingFails(t *testing.T) {
+	tests := []struct {
+		name    string
+		breakDB func(*sql.DB) error
+		want    string
+	}{
+		{"stocks", func(d *sql.DB) error { return d.Close() }, "list stocks"},
+		{"deposits", func(d *sql.DB) error {
+			_, err := d.Exec("DROP TABLE deposits")
+			return err
+		}, "list deposits"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sqlDB, priceRepo, stockRepo, _, depositRepo := newSyncReposWithDB(t)
+			if err := tt.breakDB(sqlDB); err != nil {
+				t.Fatalf("break database: %v", err)
+			}
+			client := &trackingClient{}
+			svc := services.NewPriceSyncService(client, priceRepo, stockRepo, depositRepo)
+
+			_, err := svc.SyncOnce(context.Background())
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("SyncOnce error = %v, want one naming %q", err, tt.want)
+			}
+			if len(client.priceCalls) != 0 {
+				t.Errorf("priceCalls = %v, want none", client.priceCalls)
+			}
+		})
+	}
+}
+
+// An interrupted pass left tickers unrefreshed, so it is not a complete run either.
+func TestPriceSyncServiceReturnsErrorWhenInterrupted(t *testing.T) {
+	priceRepo, stockRepo, _, depositRepo := newSyncRepos(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	svc := services.NewPriceSyncService(cancelingClient{&trackingClient{}, cancel}, priceRepo, stockRepo, depositRepo)
+
+	if _, err := svc.SyncOnce(ctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("SyncOnce error = %v, want context.Canceled", err)
+	}
+}
+
+// cancelingClient ends the caller's context during the first quote.
+type cancelingClient struct {
+	*trackingClient
+	cancel context.CancelFunc
+}
+
+func (c cancelingClient) GetPrice(ticker, exchange string) (services.PriceQuote, error) {
+	c.cancel()
+	return c.trackingClient.GetPrice(ticker, exchange)
 }
 
 // A clean run reports nothing outstanding.
@@ -1017,7 +1084,7 @@ func TestPriceSyncServiceReportsNoUnpricedDatesOnCleanRun(t *testing.T) {
 	}
 	svc := services.NewPriceSyncService(client, priceRepo, stockRepo, depositRepo)
 
-	if got := svc.SyncOnce(ctx).UnpricedBenchmarkDates; got != 0 {
+	if got := mustSyncOnce(t, ctx, svc).UnpricedBenchmarkDates; got != 0 {
 		t.Errorf("UnpricedBenchmarkDates = %d on a clean run, want 0", got)
 	}
 }
@@ -1043,7 +1110,7 @@ func TestPriceSyncServiceCountsDepositDatesWhenQuoteFails(t *testing.T) {
 			mustCreateDeposit(t, ctx, depositRepo, datex.New(2025, time.August, 12))
 			svc := services.NewPriceSyncService(tt.client, priceRepo, stockRepo, depositRepo)
 
-			if got := svc.SyncOnce(ctx).UnpricedBenchmarkDates; got != 2 {
+			if got := mustSyncOnce(t, ctx, svc).UnpricedBenchmarkDates; got != 2 {
 				t.Errorf("UnpricedBenchmarkDates = %d, want 2", got)
 			}
 		})
@@ -1059,13 +1126,13 @@ func TestPriceSyncServiceSkipsConfirmedDepositDatesWhenQuoteFails(t *testing.T) 
 	mustCreateDeposit(t, ctx, depositRepo, datex.New(2025, time.July, 8))
 	client := &trackingClient{}
 	svc := services.NewPriceSyncService(client, priceRepo, stockRepo, depositRepo)
-	if got := svc.SyncOnce(ctx).UnpricedBenchmarkDates; got != 0 {
+	if got := mustSyncOnce(t, ctx, svc).UnpricedBenchmarkDates; got != 0 {
 		t.Fatalf("UnpricedBenchmarkDates = %d on the priming run, want 0", got)
 	}
 
 	mustCreateDeposit(t, ctx, depositRepo, datex.New(2025, time.August, 12))
 	client.quoteErrTickers = map[string]bool{ticker: true}
-	if got := svc.SyncOnce(ctx).UnpricedBenchmarkDates; got != 1 {
+	if got := mustSyncOnce(t, ctx, svc).UnpricedBenchmarkDates; got != 1 {
 		t.Errorf("UnpricedBenchmarkDates = %d, want 1 (only the uncached date)", got)
 	}
 }
@@ -1087,7 +1154,7 @@ func TestPriceSyncServiceIgnoresFailedStockQuoteInUnpricedCount(t *testing.T) {
 	client := &trackingClient{quoteErrTickers: map[string]bool{"AAPL": true}}
 	svc := services.NewPriceSyncService(client, priceRepo, stockRepo, depositRepo)
 
-	if got := svc.SyncOnce(ctx).UnpricedBenchmarkDates; got != 0 {
+	if got := mustSyncOnce(t, ctx, svc).UnpricedBenchmarkDates; got != 0 {
 		t.Errorf("UnpricedBenchmarkDates = %d, want 0", got)
 	}
 }
@@ -1137,7 +1204,7 @@ func TestPriceSyncServiceBatchesClusteredDepositDates(t *testing.T) {
 
 	client := newClusteredDepositClient()
 	svc := services.NewPriceSyncService(client, priceRepo, stockRepo, depositRepo)
-	svc.SyncOnce(ctx)
+	mustSyncOnce(t, ctx, svc)
 
 	for _, ticker := range timingMatchedTickers {
 		if got := client.rangeCallCount(ticker); got != 2 {
@@ -1175,7 +1242,7 @@ func TestPriceSyncServiceBatchCoversHolidayDepositDate(t *testing.T) {
 	client := newClusteredDepositClient()
 	client.histEmptyDates = map[string]bool{holiday.ISO(): true}
 	svc := services.NewPriceSyncService(client, priceRepo, stockRepo, depositRepo)
-	svc.SyncOnce(ctx)
+	mustSyncOnce(t, ctx, svc)
 
 	for _, ticker := range timingMatchedTickers {
 		if got := client.histKeyCountFor(ticker, holiday); got != 1 {
@@ -1206,9 +1273,9 @@ func TestPriceSyncServiceDoesNotRefetchBatchedDepositRanges(t *testing.T) {
 
 	client := newClusteredDepositClient()
 	svc := services.NewPriceSyncService(client, priceRepo, stockRepo, depositRepo)
-	svc.SyncOnce(ctx)
+	mustSyncOnce(t, ctx, svc)
 	before := len(client.rangeCalls)
-	svc.SyncOnce(ctx)
+	mustSyncOnce(t, ctx, svc)
 
 	if got := len(client.rangeCalls) - before; got != 0 {
 		t.Errorf("second sync issued %d GetHistoricalRange calls, want 0", got)
@@ -1241,7 +1308,7 @@ func TestPriceSyncServiceDoesNotBatchScatteredDepositDates(t *testing.T) {
 
 	client := newClusteredDepositClient()
 	svc := services.NewPriceSyncService(client, priceRepo, stockRepo, depositRepo)
-	svc.SyncOnce(ctx)
+	mustSyncOnce(t, ctx, svc)
 
 	for _, ticker := range append(timingMatchedTickers, "VYM") {
 		if got := client.rangeCallCount(ticker); got != 0 {
@@ -1276,7 +1343,7 @@ func TestPriceSyncServiceDoesNotBatchDepositRangesForHeldStocks(t *testing.T) {
 
 	client := newClusteredDepositClient()
 	svc := services.NewPriceSyncService(client, priceRepo, stockRepo, depositRepo)
-	svc.SyncOnce(ctx)
+	mustSyncOnce(t, ctx, svc)
 
 	if got := client.rangeCallCount("VYM"); got != 0 {
 		t.Errorf("GetHistoricalRange for held stock VYM called %d times, want 0", got)
@@ -1304,7 +1371,7 @@ func TestPriceSyncServiceBatchedDepositRangeStaysWithinRowBudget(t *testing.T) {
 
 	client := newClusteredDepositClient()
 	svc := services.NewPriceSyncService(client, priceRepo, stockRepo, depositRepo)
-	svc.SyncOnce(ctx)
+	mustSyncOnce(t, ctx, svc)
 
 	const maxSpanDays = 90
 	keys := client.rangeKeysFor("226490")

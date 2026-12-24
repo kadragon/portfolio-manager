@@ -101,23 +101,27 @@ type SyncResult struct {
 // historical closes: the 1y/6m/1m/1d checkpoints for every target, plus each
 // deposit date for the dashboard benchmarks. A confirmed close is never
 // re-fetched — past data is immutable — but a provisional quote is replaced (see
-// isProvisionalQuote).
-func (s *PriceSyncService) SyncOnce(ctx context.Context) SyncResult {
+// isProvisionalQuote). It returns an error, before any price is fetched, when the
+// stocks or deposits cannot be listed, and one when ctx ends mid-pass; per-ticker
+// failures are only logged.
+func (s *PriceSyncService) SyncOnce(ctx context.Context) (SyncResult, error) {
 	var result SyncResult
 	allStocks, err := s.stocks.ListAll(ctx)
 	if err != nil {
-		log.Printf("price sync: list stocks: %v", err)
-		return result
+		return result, fmt.Errorf("list stocks: %w", err)
 	}
 
 	today := datex.FromTime(ktime.NowKST())
 	baseDates := s.syncHistoricalDates(today)
-	depositDates := s.benchmarkDepositDates(ctx, today)
+	depositDates, err := s.benchmarkDepositDates(ctx, today)
+	if err != nil {
+		return result, err
+	}
 	targets := syncTargets(allStocks, depositDates)
 
 	for idx, target := range targets {
 		if ctx.Err() != nil {
-			return result
+			return result, fmt.Errorf("interrupted: %w", ctx.Err())
 		}
 
 		preferredExchange := target.preferredExchange
@@ -163,18 +167,18 @@ func (s *PriceSyncService) SyncOnce(ctx context.Context) SyncResult {
 		// Fetch any missing historical closes (fetch-once: immutable past data).
 		for _, targetDate := range baseDates {
 			if _, canceled := s.syncCloseOnOrBefore(ctx, target.ticker, targetDate, preferredExchange, quote, exc); canceled {
-				return result
+				return result, fmt.Errorf("interrupted: %w", ctx.Err())
 			}
 		}
 		if len(target.depositDates) > 1 {
 			if canceled := s.prefetchBenchmarkDepositRanges(ctx, target.ticker, target.depositDates, preferredExchange, quote, exc); canceled {
-				return result
+				return result, fmt.Errorf("interrupted: %w", ctx.Err())
 			}
 		}
 		for _, depositDate := range target.depositDates {
 			priced, canceled := s.syncCloseOnOrBefore(ctx, target.ticker, depositDate, preferredExchange, quote, exc)
 			if canceled {
-				return result
+				return result, fmt.Errorf("interrupted: %w", ctx.Err())
 			}
 			if !priced {
 				result.UnpricedBenchmarkDates++
@@ -182,7 +186,7 @@ func (s *PriceSyncService) SyncOnce(ctx context.Context) SyncResult {
 		}
 	}
 
-	return result
+	return result, nil
 }
 
 // currentQuote fetches ticker's current quote, retrying once: a single transient
@@ -428,14 +432,13 @@ func (s *PriceSyncService) syncHistoricalDates(today datex.Date) []datex.Date {
 // Dates are deduped against each other but deliberately NOT against the base
 // checkpoints: SyncOnce counts unpriced dates from this list alone, and the cache
 // check downstream makes the overlap free unless the date is a market holiday.
-func (s *PriceSyncService) benchmarkDepositDates(ctx context.Context, today datex.Date) []datex.Date {
+func (s *PriceSyncService) benchmarkDepositDates(ctx context.Context, today datex.Date) ([]datex.Date, error) {
 	if s.deposits == nil {
-		return nil
+		return nil, nil
 	}
 	deposits, err := s.deposits.ListAll(ctx)
 	if err != nil {
-		log.Printf("price sync: list deposits: %v", err)
-		return nil
+		return nil, fmt.Errorf("list deposits: %w", err)
 	}
 
 	seen := make(map[string]bool, len(deposits))
@@ -452,10 +455,10 @@ func (s *PriceSyncService) benchmarkDepositDates(ctx context.Context, today date
 		dates = append(dates, adjusted)
 	}
 	if len(dates) == 0 {
-		return nil
+		return nil, nil
 	}
 	sort.Slice(dates, func(i, j int) bool { return dates[i].ISO() < dates[j].ISO() })
-	return dates
+	return dates, nil
 }
 
 // syncCloseOnOrBefore puts the close for targetDate on record or, when the market

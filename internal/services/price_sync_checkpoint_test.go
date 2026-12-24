@@ -47,7 +47,7 @@ func TestCheckpointHolidayStoresPriorCloseUnderItsOwnDate(t *testing.T) {
 		t.Run(label, func(t *testing.T) {
 			client := &trackingClient{histEmptyDates: map[string]bool{holiday.ISO(): true}}
 			svc, repo := newCheckpointSync(t, client)
-			svc.SyncOnce(context.Background())
+			mustSyncOnce(t, context.Background(), svc)
 
 			prior := services.PrevBizDayForTest(holiday)
 			for _, ticker := range checkpointTickers {
@@ -75,7 +75,7 @@ func TestCheckpointFetchesExactDateDespiteOlderCachedClose(t *testing.T) {
 			t.Fatalf("seed %s: %v", ticker, err)
 		}
 	}
-	svc.SyncOnce(ctx)
+	mustSyncOnce(t, ctx, svc)
 
 	for _, ticker := range checkpointTickers {
 		if !hasClose(t, repo, ticker, target) {
@@ -90,7 +90,7 @@ func TestCheckpointDoesNotWalkBackOnFetchError(t *testing.T) {
 	prior := services.PrevBizDayForTest(target)
 	client := &trackingClient{histErrDates: map[string]bool{target.ISO(): true}}
 	svc, _ := newCheckpointSync(t, client)
-	svc.SyncOnce(context.Background())
+	mustSyncOnce(t, context.Background(), svc)
 
 	for _, ticker := range checkpointTickers {
 		if got := client.histKeyCountFor(ticker, prior); got != 0 {
@@ -109,7 +109,7 @@ func TestCheckpointWalkBackIsBounded(t *testing.T) {
 	}
 	client := &trackingClient{histEmptyDates: empty}
 	svc, _ := newCheckpointSync(t, client)
-	svc.SyncOnce(context.Background())
+	mustSyncOnce(t, context.Background(), svc)
 
 	for _, ticker := range checkpointTickers {
 		if got := client.histKeyCountFor(ticker, services.PrevBizDayForTest(target)); got != 1 {

@@ -454,7 +454,7 @@ func TestRepairConfirmedThenSyncStoresPriorClose(t *testing.T) {
 		t.Error("a traded date's close was deleted")
 	}
 
-	f.svc.SyncOnce(ctx)
+	mustSyncOnce(t, ctx, f.svc)
 	if hasClose(t, f.prices, "VYM", holiday) {
 		t.Error("sync stored a close under the holiday again")
 	}
