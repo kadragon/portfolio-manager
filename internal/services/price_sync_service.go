@@ -75,6 +75,7 @@ type PriceSyncService struct {
 	stockPrices *repositories.StockPriceRepository
 	stocks      *repositories.StockRepository
 	deposits    *repositories.DepositRepository
+	now         func() time.Time
 }
 
 // NewPriceSyncService constructs the service. All deps are required.
@@ -89,6 +90,7 @@ func NewPriceSyncService(
 		stockPrices: stockPrices,
 		stocks:      stocks,
 		deposits:    deposits,
+		now:         ktime.NowKST,
 	}
 }
 
@@ -121,7 +123,7 @@ func (s *PriceSyncService) SyncOnce(ctx context.Context) (SyncResult, error) {
 		return result, fmt.Errorf("list stocks: %w", err)
 	}
 
-	today := datex.FromTime(ktime.NowKST())
+	today := datex.FromTime(s.now())
 	baseDates := s.syncHistoricalDates(today)
 	depositDates, err := s.benchmarkDepositDates(ctx, today)
 	if err != nil {
@@ -422,7 +424,7 @@ func (s *PriceSyncService) prefetchBenchmarkDepositRanges(
 // that was never fetched, so a holiday costs one call on every sync.
 func (s *PriceSyncService) hasConfirmedClose(ctx context.Context, ticker string, date datex.Date) bool {
 	cached, _ := s.stockPrices.GetByTickerAndDate(ctx, ticker, date)
-	return standsAsClose(cached, ktime.NowKST())
+	return standsAsClose(cached, s.now())
 }
 
 // syncHistoricalDates returns the fixed 1y/6m/1m/1d checkpoints synced for every
@@ -477,7 +479,7 @@ func (s *PriceSyncService) benchmarkDepositDates(ctx context.Context, today date
 }
 
 // syncCloseOnOrBefore puts the close for targetDate on record or, when the market
-// was shut that day, the last earlier close within benchmarkDepositLookback,
+// was shut that day or is still trading, the last earlier close within benchmarkDepositLookback,
 // stored under the date it traded on. priced reports whether a close now stands
 // for the date; canceled reports that ctx ended. A close that cannot be found is
 // logged and left absent, since an unpriced date is preferable to a price stored
@@ -518,8 +520,9 @@ func (s *PriceSyncService) syncCloseOnOrBefore(
 // fetched and saved. A provisional quote stays in place when no close comes back.
 // ok reports whether a close now stands for that exact date.
 // canceled reports that ctx ended mid-call and the whole pass should stop.
-// fetchFailed separates "the call or the save failed" from "the market returned
-// no close that day", which is the only outcome a walk-back should act on.
+// fetchFailed separates "the call or the save failed" from "the market has no
+// close for that day" — it was shut, or its session is still open — which is the
+// only outcome a walk-back should act on.
 func (s *PriceSyncService) syncHistoricalClose(
 	ctx context.Context,
 	ticker string,
@@ -548,11 +551,13 @@ func (s *PriceSyncService) syncHistoricalClose(
 	if parseErr != nil || !pastClose.IsPositive() {
 		return false, false, true
 	}
-	if _, err := s.stockPrices.Save(ctx, ticker, targetDate, pastClose, quote.Currency, quote.Name, exc); err != nil {
+	saved, err := s.stockPrices.Save(ctx, ticker, targetDate, pastClose, quote.Currency, quote.Name, exc)
+	if err != nil {
 		log.Printf("price sync: save historical %s: %v", ticker, err)
 		return false, false, true
 	}
-	return true, false, false
+	// While New York is still trading, the daily bar for that date is not a close yet.
+	return standsAsClose(&saved, s.now()), false, false
 }
 
 type priceSyncTarget struct {

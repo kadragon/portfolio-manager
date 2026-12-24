@@ -253,3 +253,50 @@ func TestWeekendQuoteDoesNotCoverMondayDeposit(t *testing.T) {
 		wantPrice(t, repo, ticker, datex.New(2025, time.October, 3), 50)
 	}
 }
+
+// A US daily bar fetched while New York is still trading is saved but is not a
+// close, and the dashboard passes over it. The sync has to judge it the same way:
+// store the close of the session before, or count the deposit date as unpriced.
+func TestSyncDoesNotCountOpenSessionBarAsClose(t *testing.T) {
+	// The repository stamps the real time, so the session is today or the next
+	// weekday and the sync's clock stands at 01:00 on the day after.
+	session := datex.FromTime(ktime.NowKST())
+	for session.Weekday() == time.Saturday || session.Weekday() == time.Sunday {
+		session = datex.FromTime(session.AddDate(0, 0, 1))
+	}
+	now := session.AddDate(0, 0, 1).Add(time.Hour)
+
+	noEarlierClose := map[string]bool{} // past the 31 days a close may stand in
+	for i := 1; i <= 40; i++ {
+		noEarlierClose[datex.FromTime(session.AddDate(0, 0, -i)).ISO()] = true
+	}
+	cases := []struct {
+		name         string
+		client       *trackingClient
+		wantUnpriced int
+	}{
+		{"earlier close available", &trackingClient{}, 0},
+		{"no earlier close", &trackingClient{histEmptyDates: noEarlierClose}, 5}, // one per benchmark ticker
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, repo, stocks, _, deposits := newSyncReposWithDB(t)
+			ctx := context.Background()
+			mustCreateDeposit(t, ctx, deposits, session)
+			svc := services.NewPriceSyncService(tc.client, repo, stocks, deposits)
+			svc.SetNowForTest(now)
+			if got := mustSyncOnce(t, ctx, svc).UnpricedBenchmarkDates; got != tc.wantUnpriced {
+				t.Errorf("UnpricedBenchmarkDates = %d, want %d", got, tc.wantUnpriced)
+			}
+
+			prices := services.NewPriceService(repo).WithTodayProvider(func() time.Time { return now })
+			wantRate := tc.wantUnpriced == 0
+			if got := prices.GetStockChangeSince(ctx, "SPY", session) != nil; got != wantRate {
+				t.Errorf("SPY rate present = %v, want %v", got, wantRate)
+			}
+			if _, got := prices.GetStockChangeRates(ctx, "SPY", []string{"1d"})["1d"]; got != wantRate {
+				t.Errorf("SPY 1d present = %v, want %v", got, wantRate)
+			}
+		})
+	}
+}
