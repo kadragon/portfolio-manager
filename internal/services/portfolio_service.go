@@ -164,11 +164,7 @@ func (s *PortfolioService) GetPortfolioSummaryWithBenchmarkMode(ctx context.Cont
 			if !ok || qty.IsZero() {
 				continue
 			}
-			preferredExchange := ""
-			if stock.Exchange != nil {
-				preferredExchange = *stock.Exchange
-			}
-			price, currency, name, exchange := s.priceService.GetStockPrice(ctx, stock.Ticker, preferredExchange)
+			price, currency, name := s.priceService.GetStockPrice(ctx, stock.Ticker)
 			if name == "" {
 				name = stock.Name
 			}
@@ -191,12 +187,10 @@ func (s *PortfolioService) GetPortfolioSummaryWithBenchmarkMode(ctx context.Cont
 
 			totalStockValue = numeric.Wrap(totalStockValue.Add(valueKRW.Decimal))
 
-			_ = exchange // stored in stock after Phase 8 sync
-
 			var changeRates map[string]numeric.Decimal
 			if includeChangeRates && s.priceService != nil {
 				changeRates = s.priceService.GetStockChangeRates(
-					ctx, stock.Ticker, preferredExchange,
+					ctx, stock.Ticker,
 					[]string{"1y", "6m", "1m", "1d"},
 				)
 			}
@@ -316,7 +310,7 @@ func (s *PortfolioService) computeTimingMatchedBenchmarkReturns(ctx context.Cont
 	for _, b := range timingMatchedBenchmarks {
 		var rate *numeric.Decimal
 		if s.priceService != nil && len(deposits) > 0 {
-			rate = s.timingMatchedReturn(ctx, b, deposits)
+			rate = s.timingMatchedReturn(ctx, b.ticker, deposits)
 		}
 		var diff *numeric.Decimal
 		if rate != nil && portfolioReturn != nil {
@@ -335,8 +329,8 @@ func (s *PortfolioService) computeTimingMatchedBenchmarkReturns(ctx context.Cont
 
 // timingMatchedReturn is the per-benchmark simulation behind
 // computeTimingMatchedBenchmarkReturns; nil means "not fully priceable".
-func (s *PortfolioService) timingMatchedReturn(ctx context.Context, b benchmarkSpec, deposits []models.Deposit) *numeric.Decimal {
-	currentPrice, _, _, _ := s.priceService.GetStockPrice(ctx, b.ticker, b.preferredExchange)
+func (s *PortfolioService) timingMatchedReturn(ctx context.Context, ticker string, deposits []models.Deposit) *numeric.Decimal {
+	currentPrice, _, _ := s.priceService.GetStockPrice(ctx, ticker)
 	if !currentPrice.IsPositive() {
 		return nil
 	}
@@ -349,7 +343,7 @@ func (s *PortfolioService) timingMatchedReturn(ctx context.Context, b benchmarkS
 			// Nothing to replay, and no price lookup to risk failing on.
 			continue
 		}
-		buyPrice, priceDate := s.priceService.GetPriceOnOrBefore(ctx, b.ticker, d.DepositDate)
+		buyPrice, priceDate := s.priceService.GetPriceOnOrBefore(ctx, ticker, d.DepositDate)
 		if buyPrice == nil || staleBenchmarkPrice(priceDate, d.DepositDate) {
 			return nil
 		}
