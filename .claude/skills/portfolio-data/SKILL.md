@@ -97,8 +97,10 @@ without re-reading the full collection. Never guess or fabricate a UUID.
   which it never changes. Show the user the dry run first and keep its output, which records the
   old values. Only after they agree, run it with `-confirm <approval>`, using the `approval` code
   from that dry run. It repeats the detection and deletes the `corrupt` rows only if they are the
-  same as in the dry run; otherwise it deletes nothing, and the new list needs a new approval. To
-  put a row back, use `price set` with its `ticker`, `date`, `price`, `currency`, `name` and
+  same as in the dry run; otherwise it deletes nothing, and the new list needs a new approval.
+  A `corrupt` row with `deleted: false` after a run that ends `repaired` was changed or removed
+  meanwhile and was left alone; its `reason` says so, and its `price` is the old value. To put a
+  row back, use `price set` with its `ticker`, `date`, `price`, `currency`, `name` and
   `exchange` (when `name` is empty, pass the ticker). Afterwards run `price-sync`
   (→ portfolio-sync) to store the prior closes under their own dates.
 - `order-execution list` is read-only and intentionally omits the broker `RawResponse` payload.

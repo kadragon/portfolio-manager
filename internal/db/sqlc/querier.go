@@ -31,6 +31,9 @@ type Querier interface {
 	DeleteHoldingsByAccount(ctx context.Context, accountID uuidx.UUID) error
 	DeleteStock(ctx context.Context, id uuidx.UUID) error
 	DeleteStockPriceByTickerAndDate(ctx context.Context, arg DeleteStockPriceByTickerAndDateParams) (int64, error)
+	// julianday compares instants: the text of one instant varies by offset and by
+	// whether zero microseconds were written.
+	DeleteUnchangedStockPrice(ctx context.Context, arg DeleteUnchangedStockPriceParams) (int64, error)
 	GetAccountByID(ctx context.Context, id uuidx.UUID) (Account, error)
 	GetDepositByDate(ctx context.Context, depositDate datex.Date) (Deposit, error)
 	GetDepositByID(ctx context.Context, id uuidx.UUID) (Deposit, error)

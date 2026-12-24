@@ -61,7 +61,8 @@ type repairWindow struct {
 // trade on. With an empty approval it only reports them. With the Approval code of
 // an earlier report it deletes them, unless the rows found now differ from that
 // report. Deleting is the whole repair: the next SyncOnce then stores the prior
-// close under the date it traded on.
+// close under the date it traded on. A row changed while the broker calls ran is
+// kept and reported with Deleted false; the other approved rows are still deleted.
 //
 // On an error the result still lists the rows already deleted.
 func (s *PriceSyncService) RepairNonTradingCloses(ctx context.Context, approval string) (RepairResult, error) {
@@ -82,11 +83,13 @@ func (s *PriceSyncService) RepairNonTradingCloses(ctx context.Context, approval 
 		windows[i].traded = s.fetchTradedDates(windows[i].rows)
 	}
 
+	var corruptRows []models.StockPrice // the rows result.Corrupt reports, in the same order
 	for _, w := range windows {
 		for _, row := range w.rows {
 			corrupt, reason := judgeStoredClose(row, w.traded, windows)
 			switch {
 			case corrupt:
+				corruptRows = append(corruptRows, row)
 				result.Corrupt = append(result.Corrupt, newSuspectClose(row, reason))
 			case reason != "":
 				result.Undetermined = append(result.Undetermined, newSuspectClose(row, reason))
@@ -103,12 +106,11 @@ func (s *PriceSyncService) RepairNonTradingCloses(ctx context.Context, approval 
 
 	for i := range result.Corrupt {
 		c := &result.Corrupt[i]
-		date, err := datex.ParseDate(c.Date)
-		if err != nil {
-			return result, fmt.Errorf("parse stored date %s %s: %w", c.Ticker, c.Date, err)
-		}
-		if c.Deleted, err = s.stockPrices.Delete(ctx, c.Ticker, date); err != nil {
+		if c.Deleted, err = s.stockPrices.DeleteUnchanged(ctx, corruptRows[i]); err != nil {
 			return result, fmt.Errorf("delete stored close %s %s: %w", c.Ticker, c.Date, err)
+		}
+		if !c.Deleted {
+			c.Reason += "; the row was changed or removed during the run, so this run did not delete it"
 		}
 	}
 	return result, nil

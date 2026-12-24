@@ -2,6 +2,7 @@ package services_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -347,6 +348,57 @@ func TestRepairDeletesNothingWhenRowsDifferFromApproval(t *testing.T) {
 		if !hasClose(t, f.prices, ticker, newYear) {
 			t.Errorf("%s was deleted without approval", ticker)
 		}
+	}
+}
+
+// A run holds the rows it read for as long as the broker calls take, so another
+// terminal can correct one of them before the deletes start.
+func TestRepairKeepsRowEditedDuringRun(t *testing.T) {
+	ctx := context.Background()
+	corrected, err := numeric.FromString("151")
+	if err != nil {
+		t.Fatalf("parse price: %v", err)
+	}
+	var edit func()
+	f := newRepairFixture(t, rangeFuncClient{&trackingClient{}, func(string) ([]services.HistoricalPricePoint, error) {
+		if edit != nil {
+			edit()
+		}
+		return sessions(datex.New(2025, 12, 31), datex.New(2026, 1, 2)), nil
+	}})
+	for _, ticker := range []string{"QQQ", "SPY", "VYM"} {
+		f.seed(t, ticker, "USD", newYear, "150", kst(2, 1, 12, 0))
+	}
+	dry := f.repair(t, false)
+
+	edit = func() {
+		edit = nil
+		if _, err := f.prices.Save(ctx, "SPY", newYear, corrected, "USD", "", sql.NullString{}); err != nil {
+			t.Fatalf("edit during run: %v", err)
+		}
+	}
+	result, err := f.svc.RepairNonTradingCloses(ctx, dry.Approval)
+	if err != nil {
+		t.Fatalf("repair: %v", err)
+	}
+	if got := suspectKeys(result.Corrupt); got != suspectKeys(dry.Corrupt) {
+		t.Fatalf("corrupt = %q, want the approved rows", got)
+	}
+	for _, row := range result.Corrupt {
+		edited := row.Ticker == "SPY"
+		if row.Deleted == edited || strings.Contains(row.Reason, "during the run") != edited {
+			t.Errorf("row = %+v, want only the edited row reported as kept", row)
+		}
+		if got := hasClose(t, f.prices, row.Ticker, newYear); got != edited {
+			t.Errorf("%s stored = %v, want %v", row.Ticker, got, edited)
+		}
+	}
+	kept, err := f.prices.GetByTickerAndDate(ctx, "SPY", newYear)
+	if err != nil {
+		t.Fatalf("get kept row: %v", err)
+	}
+	if kept != nil && !kept.Price.Equal(corrected.Decimal) {
+		t.Errorf("kept price = %s, want the edit", kept.Price)
 	}
 }
 

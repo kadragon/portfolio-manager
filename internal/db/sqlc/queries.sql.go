@@ -351,6 +351,27 @@ func (q *Queries) DeleteStockPriceByTickerAndDate(ctx context.Context, arg Delet
 	return result.RowsAffected()
 }
 
+const deleteUnchangedStockPrice = `-- name: DeleteUnchangedStockPrice :execrows
+DELETE FROM stock_prices
+WHERE id = ?1
+  AND julianday(updated_at) = julianday(?2)
+`
+
+type DeleteUnchangedStockPriceParams struct {
+	ID        uuidx.UUID
+	UpdatedAt interface{}
+}
+
+// julianday compares instants: the text of one instant varies by offset and by
+// whether zero microseconds were written.
+func (q *Queries) DeleteUnchangedStockPrice(ctx context.Context, arg DeleteUnchangedStockPriceParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteUnchangedStockPrice, arg.ID, arg.UpdatedAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const getAccountByID = `-- name: GetAccountByID :one
 SELECT id, name, cash_balance, created_at, updated_at, kis_account_no, kis_api_key_id, account_type, toss_account_seq, cash_balance_krw, cash_balance_usd FROM accounts WHERE id = ?
 `
