@@ -633,29 +633,6 @@ func TestKisEmptySnapshotError_Error(t *testing.T) {
 	}
 }
 
-func TestValidateAccount_OK(t *testing.T) {
-	bc := &mockBalanceClient{snapshot: models.KisAccountSnapshot{}}
-	svc := makeSyncSvc(bc, &mockSyncAccountRepo{}, &mockSyncHoldingRepo{}, &mockSyncStockRepo{}, &mockSyncGroupRepo{})
-
-	err := svc.ValidateAccount("12345678", "01")
-	if err != nil {
-		t.Errorf("want nil error for successful snapshot, got %v", err)
-	}
-	if bc.calls != 1 {
-		t.Errorf("want 1 FetchAccountSnapshot call, got %d", bc.calls)
-	}
-}
-
-func TestValidateAccount_Error(t *testing.T) {
-	bc := &mockBalanceClient{err: errors.New("auth failed")}
-	svc := makeSyncSvc(bc, &mockSyncAccountRepo{}, &mockSyncHoldingRepo{}, &mockSyncStockRepo{}, &mockSyncGroupRepo{})
-
-	err := svc.ValidateAccount("12345678", "01")
-	if err == nil || err.Error() != "auth failed" {
-		t.Errorf("want 'auth failed', got %v", err)
-	}
-}
-
 func TestLogEvent_WritesFile(t *testing.T) {
 	// Exercise logEvent + rotateIfNeeded (small file → no rotation) via a successful sync.
 	logPath := t.TempDir() + "/sync.log"

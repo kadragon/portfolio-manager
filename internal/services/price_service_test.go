@@ -118,30 +118,6 @@ func TestGetStockPriceStaleReturn(t *testing.T) {
 	}
 }
 
-func TestGetCachedPrice(t *testing.T) {
-	r := newPriceRepo(t)
-	ctx := context.Background()
-
-	d, _ := datex.ParseDate("2026-01-15")
-	p, _ := numeric.FromString("74000")
-	_, err := r.Save(ctx, "005930", d, p, "KRW", "삼성전자", sql.NullString{})
-	if err != nil {
-		t.Fatalf("save: %v", err)
-	}
-
-	svc := services.NewPriceService(r)
-	got := svc.GetCachedPrice(ctx, "005930", d)
-	if got == nil {
-		t.Fatal("want non-nil cached price, got nil")
-	}
-	if !got.Price.IsPositive() {
-		t.Errorf("want positive price, got %v", got.Price)
-	}
-	if got.Ticker != "005930" {
-		t.Errorf("want ticker 005930, got %s", got.Ticker)
-	}
-}
-
 // TestGetStockChangeRatesNoData returns nil when DB has no price data.
 func TestGetStockChangeRatesNoData(t *testing.T) {
 	r := newPriceRepo(t)

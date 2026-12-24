@@ -14,14 +14,7 @@ import (
 // supportedPeriods is the set of valid change-rate period labels.
 var supportedPeriods = map[string]bool{"1d": true, "1m": true, "6m": true, "1y": true}
 
-// orderToPrice maps order-form exchange codes to price-form codes (KIS convention).
-var orderToPrice = map[string]string{
-	"NAS": "NASD",
-	"NYS": "NYSE",
-	"AMS": "AMEX",
-}
-
-// priceToOrder is the reverse mapping.
+// priceToOrder maps long KIS exchange codes to their short form.
 var priceToOrder = map[string]string{
 	"NASD": "NAS",
 	"NYSE": "NYS",
@@ -59,11 +52,6 @@ func (s *PriceService) GetStockPrice(ctx context.Context, ticker, preferredExcha
 		return sp.Price, sp.Currency, sp.Name, toOrderExchange(sp.Exchange.String)
 	}
 	return numeric.Zero, "KRW", "", orderExch
-}
-
-// GetCachedPrice returns the stored price for (ticker, date) from the DB, or nil.
-func (s *PriceService) GetCachedPrice(ctx context.Context, ticker string, date datex.Date) *models.StockPrice {
-	return s.loadCached(ctx, ticker, date)
 }
 
 // loadCached returns today's price or, if absent, the most-recent stored price (stale fallback).
@@ -230,13 +218,6 @@ func prevBizDay(t time.Time) time.Time {
 
 func toOrderExchange(e string) string {
 	if v, ok := priceToOrder[e]; ok {
-		return v
-	}
-	return e
-}
-
-func toPriceExchange(e string) string {
-	if v, ok := orderToPrice[e]; ok {
 		return v
 	}
 	return e

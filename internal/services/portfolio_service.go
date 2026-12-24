@@ -438,43 +438,4 @@ func computeBenchmarkAverage(portfolioReturn *numeric.Decimal, benchmarks []mode
 	return &avg, &diff
 }
 
-// ComputeGroupSummary aggregates holdings by group for the allocation table.
-func ComputeGroupSummary(summary *models.PortfolioSummary) []models.GroupSummaryRow {
-	totals := make(map[uuidx.UUID]numeric.Decimal)
-	groupByID := make(map[uuidx.UUID]models.Group)
-	for _, pair := range summary.Holdings {
-		if pair.Holding.ValueKRW == nil {
-			continue
-		}
-		totals[pair.Group.ID] = numeric.Wrap(totals[pair.Group.ID].Add(pair.Holding.ValueKRW.Decimal))
-		groupByID[pair.Group.ID] = pair.Group
-	}
-
-	denominator := summary.TotalStockValue
-	rows := make([]models.GroupSummaryRow, 0, len(totals))
-	for id, total := range totals {
-		group := groupByID[id]
-		var actualPct numeric.Decimal
-		if denominator.IsPositive() {
-			actualPct = numeric.Wrap(total.Div(denominator.Decimal).Mul(hundred.Decimal))
-		}
-		targetPct, _ := numeric.FromString(fmt.Sprintf("%g", group.TargetPercentage))
-		diffPct := numeric.Wrap(actualPct.Sub(targetPct.Decimal))
-		diffVal := numeric.Wrap(total.Sub(denominator.Mul(targetPct.Decimal).Div(hundred.Decimal)))
-		rows = append(rows, models.GroupSummaryRow{
-			Group:     group,
-			Total:     total,
-			ActualPct: actualPct,
-			TargetPct: targetPct,
-			DiffPct:   diffPct,
-			DiffVal:   diffVal,
-		})
-	}
-
-	sort.Slice(rows, func(i, j int) bool {
-		return rows[i].Total.GreaterThan(rows[j].Total.Decimal)
-	})
-	return rows
-}
-
 var hundred, _ = numeric.FromString("100")
