@@ -167,8 +167,6 @@ func (s *PriceSyncService) SyncOnce(ctx context.Context) SyncResult {
 		}
 
 		// Fetch any missing historical closes (fetch-once: immutable past data).
-		// An older cached close never covers a checkpoint: only asking for the exact
-		// date tells a holiday from a session that is simply not cached yet.
 		for _, targetDate := range baseDates {
 			if _, canceled := s.syncCloseOnOrBefore(ctx, target.ticker, targetDate, preferredExchange, quote, exc); canceled {
 				return result
@@ -180,7 +178,7 @@ func (s *PriceSyncService) SyncOnce(ctx context.Context) SyncResult {
 			}
 		}
 		for _, depositDate := range target.depositDates {
-			priced, canceled := s.ensureBenchmarkDepositClose(ctx, target.ticker, depositDate, preferredExchange, quote, exc)
+			priced, canceled := s.syncCloseOnOrBefore(ctx, target.ticker, depositDate, preferredExchange, quote, exc)
 			if canceled {
 				return result
 			}
@@ -282,7 +280,7 @@ func (s *PriceSyncService) saveHistoricalPoint(
 	quote PriceQuote,
 	exc sql.NullString,
 ) (saved, skipped bool) {
-	if cached, _ := s.stockPrices.GetByTickerAndDate(ctx, ticker, p.Date); standsAsClose(cached) {
+	if s.hasConfirmedClose(ctx, ticker, p.Date) {
 		return false, true
 	}
 	price, parseErr := numeric.FromString(fmt.Sprintf("%g", p.Price))
@@ -331,12 +329,13 @@ func depositPrefetchWindows(dates []datex.Date) [][]datex.Date {
 // prefetchBenchmarkDepositRanges fills clustered deposit dates with one
 // GetHistoricalRange call per cluster instead of one GetHistoricalClose per date.
 // Monthly deposits put ~3 dates in every 90-day window, and each saved call is a
-// syncCallDelay the whole sync no longer pays. Dates already covered are excluded
-// first, so a second sync over unchanged data issues no call at all.
+// syncCallDelay the whole sync no longer pays. Dates with their own close on record
+// are excluded first, so only holidays are requested again by a later sync.
 //
 // The fetched span reaches back benchmarkDepositLookback before the first missing
 // date so a deposit that landed in a market closure has its walk-back candidates
-// in the same response — ensureBenchmarkDepositClose then resolves it from cache.
+// in the same response — syncCloseOnOrBefore then asks for that date alone and
+// resolves the walk-back from cache.
 // That prefix plus depositPrefetchSpanDays is exactly backfillWindowDays, so the
 // request stays inside the row cap that constant stands for.
 // The pass is an optimization, not a requirement: a failed range is logged and
@@ -352,7 +351,7 @@ func (s *PriceSyncService) prefetchBenchmarkDepositRanges(
 	for _, window := range depositPrefetchWindows(dates) {
 		missing := make([]datex.Date, 0, len(window))
 		for _, d := range window {
-			if !s.benchmarkDepositCovered(ctx, ticker, d) {
+			if !s.hasConfirmedClose(ctx, ticker, d) {
 				missing = append(missing, d)
 			}
 		}
@@ -384,15 +383,12 @@ func (s *PriceSyncService) prefetchBenchmarkDepositRanges(
 	return false
 }
 
-// benchmarkDepositCovered reports whether a close already on record can stand for
-// depositDate: a positive close on or before it and no older than the lookback
-// window is exactly what timingMatchedReturn reads. A provisional quote does not
-// count, so one saved on a market holiday costs a call per sync: only asking tells
-// that holiday from a session whose close is still missing.
-func (s *PriceSyncService) benchmarkDepositCovered(ctx context.Context, ticker string, depositDate datex.Date) bool {
-	floor := depositDate.Time.Add(-benchmarkDepositLookback)
-	cached, err := s.stockPrices.GetOnOrBeforeDate(ctx, ticker, depositDate)
-	return err == nil && standsAsClose(cached) && !cached.PriceDate.Time.Before(floor)
+// hasConfirmedClose reports whether date has its own close on record. An older close
+// never counts: only asking for the exact date tells a market holiday from a session
+// that was never fetched, so a holiday costs one call on every sync.
+func (s *PriceSyncService) hasConfirmedClose(ctx context.Context, ticker string, date datex.Date) bool {
+	cached, _ := s.stockPrices.GetByTickerAndDate(ctx, ticker, date)
+	return standsAsClose(cached)
 }
 
 // syncHistoricalDates returns the fixed 1y/6m/1m/1d checkpoints synced for every
@@ -415,9 +411,8 @@ func (s *PriceSyncService) syncHistoricalDates(today datex.Date) []datex.Date {
 // of these, so they stay out of the base set.
 //
 // Dates are deduped against each other but deliberately NOT against the base
-// checkpoints: a deposit that lands on a base date still needs
-// ensureBenchmarkDepositClose's walk-back if that date turns out to be a market
-// holiday, and the cache checks downstream make the overlap free.
+// checkpoints: SyncOnce counts unpriced dates from this list alone, and the cache
+// check downstream makes the overlap free unless the date is a market holiday.
 func (s *PriceSyncService) benchmarkDepositDates(ctx context.Context, today datex.Date) []datex.Date {
 	if s.deposits == nil {
 		return nil
@@ -446,25 +441,6 @@ func (s *PriceSyncService) benchmarkDepositDates(ctx context.Context, today date
 	}
 	sort.Slice(dates, func(i, j int) bool { return dates[i].ISO() < dates[j].ISO() })
 	return dates
-}
-
-// ensureBenchmarkDepositClose makes depositDate priceable for ticker. A cached
-// close already sitting inside the lookback window is what timingMatchedReturn
-// actually reads, so it returns without a call — which is also what keeps a
-// second SyncOnce from re-requesting a market-holiday date whose close is stored
-// a few days behind it. Otherwise it fetches, walking back over a closure.
-func (s *PriceSyncService) ensureBenchmarkDepositClose(
-	ctx context.Context,
-	ticker string,
-	depositDate datex.Date,
-	preferredExchange string,
-	quote PriceQuote,
-	exc sql.NullString,
-) (priced, canceled bool) {
-	if s.benchmarkDepositCovered(ctx, ticker, depositDate) {
-		return true, false
-	}
-	return s.syncCloseOnOrBefore(ctx, ticker, depositDate, preferredExchange, quote, exc)
 }
 
 // syncCloseOnOrBefore puts the close for targetDate on record or, when the market
@@ -519,7 +495,7 @@ func (s *PriceSyncService) syncHistoricalClose(
 	quote PriceQuote,
 	exc sql.NullString,
 ) (ok, canceled, fetchFailed bool) {
-	if cached, _ := s.stockPrices.GetByTickerAndDate(ctx, ticker, targetDate); standsAsClose(cached) {
+	if s.hasConfirmedClose(ctx, ticker, targetDate) {
 		return true, false, false
 	}
 	delay(ctx)

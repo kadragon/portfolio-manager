@@ -228,9 +228,10 @@ func TestBackfillReplacesProvisionalQuoteButNotToday(t *testing.T) {
 	}
 }
 
-// Deposit on a Monday holiday, price-sync run on the Sunday before: no session
-// traded on either day, so the Sunday quote stands and nothing is requested.
-func TestWeekendQuoteStillCoversHolidayDeposit(t *testing.T) {
+// Deposit on a Monday holiday, price-sync run on the Sunday before: the Sunday
+// quote is not Monday's close, so Monday is asked for and the walk-back stores the
+// last session's close.
+func TestWeekendQuoteDoesNotCoverMondayDeposit(t *testing.T) {
 	sqlDB, repo, stocks, _, deposits := newSyncReposWithDB(t)
 	ctx := context.Background()
 	holiday := datex.New(2025, time.October, 6)
@@ -242,8 +243,9 @@ func TestWeekendQuoteStillCoversHolidayDeposit(t *testing.T) {
 	services.NewPriceSyncService(client, repo, stocks, deposits).SyncOnce(ctx)
 
 	for _, ticker := range []string{"SPY", "226490"} {
-		if got := client.histKeyCountFor(ticker, holiday); got != 0 {
-			t.Errorf("%s: %d calls for %s, want 0", ticker, got, holiday.ISO())
+		if got := client.histKeyCountFor(ticker, holiday); got != 1 {
+			t.Errorf("%s: %d calls for %s, want 1", ticker, got, holiday.ISO())
 		}
+		wantPrice(t, repo, ticker, datex.New(2025, time.October, 3), 50)
 	}
 }
