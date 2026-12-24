@@ -286,6 +286,36 @@ func TestRepairNeedsSecondTickerOfSameCurrency(t *testing.T) {
 	}
 }
 
+// Windows of one ticker overlap, so a session missing from one response may be
+// listed by the next, even when a second ticker lacks it as well.
+func TestRepairHonorsSessionListedByOverlappingWindow(t *testing.T) {
+	day := datex.New(2026, 3, 4)
+	before, after := datex.New(2026, 3, 3), datex.New(2026, 3, 5)
+	vymCalls := 0
+	f := newRepairFixture(t, rangeFuncClient{&trackingClient{}, func(ticker string) ([]services.HistoricalPricePoint, error) {
+		if ticker == "VYM" {
+			if vymCalls++; vymCalls == 2 {
+				return sessions(before, day, after), nil
+			}
+		}
+		return sessions(before, after), nil
+	}})
+	created := kst(6, 1, 12, 0)
+	// 62 days share one window; the 63rd opens the next, which reaches back over day.
+	for _, d := range []datex.Date{newYear, day, after} {
+		f.seed(t, "VYM", "USD", d, "150", created)
+	}
+	f.seed(t, "SPY", "USD", before, "500", created)
+
+	result := f.repair(t, false)
+	if vymCalls != 2 {
+		t.Fatalf("VYM requests = %d, want 2 windows", vymCalls)
+	}
+	if len(result.Corrupt) != 0 {
+		t.Errorf("corrupt = %+v, want none", result.Corrupt)
+	}
+}
+
 // A ticker whose request failed in the dry run may turn corrupt in the next run.
 // The user has not seen that row, so nothing may be deleted.
 func TestRepairDeletesNothingWhenRowsDifferFromApproval(t *testing.T) {

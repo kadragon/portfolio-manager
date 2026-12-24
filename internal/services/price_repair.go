@@ -210,13 +210,14 @@ func judgeStoredClose(row models.StockPrice, traded []string, windows []repairWi
 	}
 	confirmed := false
 	for _, w := range windows {
-		if w.rows[0].Currency != row.Currency || w.rows[0].Ticker == row.Ticker {
+		if w.rows[0].Currency != row.Currency {
 			continue
 		}
+		// Windows overlap, so this ticker's other responses can list the date too.
 		if slices.Contains(w.traded, date) {
-			return false, fmt.Sprintf("broker lists no session for this ticker, but %s traded", w.rows[0].Ticker)
+			return false, fmt.Sprintf("broker lists no session here, but another response shows %s traded", w.rows[0].Ticker)
 		}
-		if _, _, ok := showsClosure(w.traded, date); ok {
+		if _, _, ok := showsClosure(w.traded, date); ok && w.rows[0].Ticker != row.Ticker {
 			confirmed = true
 		}
 	}
