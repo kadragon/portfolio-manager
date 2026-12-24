@@ -32,6 +32,35 @@ var syncCallDelay = 200 * time.Millisecond
 // inside it still legitimately stands in for the deposit.
 const benchmarkDepositLookback = 14 * 24 * time.Hour
 
+// sessionsClosedHour is the KST hour by which every session dated the day before
+// has closed. The US one is last: 16:00 New York is 05:00 or 06:00 KST the next
+// day, plus an hour for the closing auction to be published.
+const sessionsClosedHour = 7
+
+// isProvisionalQuote reports whether sp is a price for a past date that was saved
+// before that date's session was certainly closed: a same-day quote from SyncOnce,
+// or a US daily bar fetched after KST midnight while New York was still trading.
+// Such a row must not stand as the date's close; fetching the real one moves
+// updated_at past the cutoff, so a confirmed close is not fetched again. Today's
+// own row is the current quote and a weekend has no close to fetch, so neither
+// counts.
+func isProvisionalQuote(sp *models.StockPrice, now time.Time) bool {
+	if sp.PriceDate.ISO() >= datex.FromTime(now).ISO() {
+		return false
+	}
+	if wd := sp.PriceDate.Weekday(); wd == time.Saturday || wd == time.Sunday {
+		return false
+	}
+	y, m, d := sp.PriceDate.Date()
+	return sp.UpdatedAt.Before(time.Date(y, m, d+1, sessionsClosedHour, 0, 0, 0, ktime.KST))
+}
+
+// standsAsClose reports whether a cached row can be used as a historical close
+// without asking the market again.
+func standsAsClose(sp *models.StockPrice) bool {
+	return sp != nil && sp.Price.IsPositive() && !isProvisionalQuote(sp, ktime.NowKST())
+}
+
 // PriceSyncService fetches prices for all stocks and saves them to DB, one
 // pass per SyncOnce call (invoked on demand via `pm price-sync`, not on a
 // background schedule). It is the only component that calls PriceClient.
@@ -61,15 +90,17 @@ func NewPriceSyncService(
 // SyncResult reports what one SyncOnce pass could not complete. A benchmark
 // deposit date left unpriced is the one gap worth surfacing: timing-matched
 // returns are all-or-nothing per benchmark, so a single unpriced deposit blanks
-// the whole comparison, and price-sync would otherwise report plain success.
+// the whole comparison, and price-sync would otherwise report plain success. A
+// date whose provisional quote could not be replaced counts too.
 type SyncResult struct {
 	UnpricedBenchmarkDates int
 }
 
 // SyncOnce fetches current prices for all stocks, then fills any missing
 // historical closes: the 1y/6m/1m/1d checkpoints for every target, plus each
-// deposit date for the dashboard benchmarks. Historical closes are never
-// re-fetched once saved — past data is immutable.
+// deposit date for the dashboard benchmarks. A confirmed close is never
+// re-fetched — past data is immutable — but a provisional quote is replaced (see
+// isProvisionalQuote).
 func (s *PriceSyncService) SyncOnce(ctx context.Context) SyncResult {
 	var result SyncResult
 	allStocks, err := s.stocks.ListAll(ctx)
@@ -177,7 +208,7 @@ type BackfillRangeResult struct {
 // BackfillRange fetches and stores every daily close available for ticker within
 // [start, end] that isn't already cached. Unlike SyncOnce's fixed 1y/6m/1m/1d
 // checkpoints, this is for on-demand arbitrary-range backfills (e.g. "every day
-// this month"). Existing rows are never overwritten (past data is immutable).
+// this month"). Confirmed closes are never overwritten (past data is immutable).
 func (s *PriceSyncService) BackfillRange(ctx context.Context, ticker string, start, end datex.Date) (BackfillRangeResult, error) {
 	result := BackfillRangeResult{Ticker: ticker}
 	if end.ISO() < start.ISO() {
@@ -241,9 +272,9 @@ func (s *PriceSyncService) BackfillRange(ctx context.Context, ticker string, sta
 }
 
 // saveHistoricalPoint stores one fetched close under its own date unless a
-// positive close is already on record there (past data is immutable). saved
-// reports a new row; skipped reports that a cached close already stood for the
-// date. Neither is true when the point itself is unusable.
+// confirmed close or today's quote is already on record there. saved reports a
+// row added or a provisional quote replaced; skipped reports that a cached close
+// already stood for the date. Neither is true when the point itself is unusable.
 func (s *PriceSyncService) saveHistoricalPoint(
 	ctx context.Context,
 	ticker string,
@@ -251,7 +282,7 @@ func (s *PriceSyncService) saveHistoricalPoint(
 	quote PriceQuote,
 	exc sql.NullString,
 ) (saved, skipped bool) {
-	if cached, _ := s.stockPrices.GetByTickerAndDate(ctx, ticker, p.Date); cached != nil && cached.Price.IsPositive() {
+	if cached, _ := s.stockPrices.GetByTickerAndDate(ctx, ticker, p.Date); standsAsClose(cached) {
 		return false, true
 	}
 	price, parseErr := numeric.FromString(fmt.Sprintf("%g", p.Price))
@@ -355,11 +386,13 @@ func (s *PriceSyncService) prefetchBenchmarkDepositRanges(
 
 // benchmarkDepositCovered reports whether a close already on record can stand for
 // depositDate: a positive close on or before it and no older than the lookback
-// window is exactly what timingMatchedReturn reads.
+// window is exactly what timingMatchedReturn reads. A provisional quote does not
+// count, so one saved on a market holiday costs a call per sync: only asking tells
+// that holiday from a session whose close is still missing.
 func (s *PriceSyncService) benchmarkDepositCovered(ctx context.Context, ticker string, depositDate datex.Date) bool {
 	floor := depositDate.Time.Add(-benchmarkDepositLookback)
 	cached, err := s.stockPrices.GetOnOrBeforeDate(ctx, ticker, depositDate)
-	return err == nil && cached != nil && cached.Price.IsPositive() && !cached.PriceDate.Time.Before(floor)
+	return err == nil && standsAsClose(cached) && !cached.PriceDate.Time.Before(floor)
 }
 
 // syncHistoricalDates returns the fixed 1y/6m/1m/1d checkpoints synced for every
@@ -472,8 +505,9 @@ func (s *PriceSyncService) syncCloseOnOrBefore(
 }
 
 // syncHistoricalClose ensures one (ticker, date) close is on record: a date
-// already cached is left alone (past data is immutable), otherwise the close is
-// fetched and saved. ok reports whether a close now stands for that exact date.
+// already confirmed is left alone (past data is immutable), otherwise the close is
+// fetched and saved. A provisional quote stays in place when no close comes back.
+// ok reports whether a close now stands for that exact date.
 // canceled reports that ctx ended mid-call and the whole pass should stop.
 // fetchFailed separates "the call or the save failed" from "the market returned
 // no close that day", which is the only outcome a walk-back should act on.
@@ -485,7 +519,7 @@ func (s *PriceSyncService) syncHistoricalClose(
 	quote PriceQuote,
 	exc sql.NullString,
 ) (ok, canceled, fetchFailed bool) {
-	if cached, _ := s.stockPrices.GetByTickerAndDate(ctx, ticker, targetDate); cached != nil && cached.Price.IsPositive() {
+	if cached, _ := s.stockPrices.GetByTickerAndDate(ctx, ticker, targetDate); standsAsClose(cached) {
 		return true, false, false
 	}
 	delay(ctx)

@@ -6,6 +6,7 @@ import (
 
 	"github.com/kadragon/portfolio-manager/internal/datex"
 	"github.com/kadragon/portfolio-manager/internal/ktime"
+	"github.com/kadragon/portfolio-manager/internal/models"
 )
 
 // CheckpointDatesForTest returns the 1y/6m/1m/1d dates SyncOnce asks for today.
@@ -20,6 +21,11 @@ func CheckpointDatesForTest() map[string]datex.Date {
 // PrevBizDayForTest returns the weekday before d.
 func PrevBizDayForTest(d datex.Date) datex.Date {
 	return datex.FromTime(prevBizDay(d.Time.AddDate(0, 0, -1)))
+}
+
+// IsProvisionalQuoteForTest exposes the provisional-quote rule at a fixed clock.
+func IsProvisionalQuoteForTest(sp *models.StockPrice, now time.Time) bool {
+	return isProvisionalQuote(sp, now)
 }
 
 // SetSyncCallDelayForTest shortens the inter-call pacing for the duration of one
