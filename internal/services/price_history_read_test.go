@@ -98,3 +98,31 @@ func TestChangeRateSkipsRunOfProvisionalQuotes(t *testing.T) {
 		t.Errorf("1d = %v (present %v), want 25.0 from the 06-02 close", rate, ok)
 	}
 }
+
+// A close may stand in for a period's target date only as far back as price-sync
+// itself walks (#244). Today is Friday 2026-06-05, so the 1d target is 06-04.
+func TestChangeRateOmitsPeriodWhenCloseIsTooOld(t *testing.T) {
+	today := datex.New(2026, time.June, 5)
+	cases := []struct {
+		name   string
+		close  datex.Date
+		period string
+		want   bool
+	}{
+		{"one-month-old close as 1d", datex.New(2026, time.May, 5), "1d", false},
+		{"one-month-old close as 1m", datex.New(2026, time.May, 5), "1m", true},
+		{"14 days before the 1d target", datex.New(2026, time.May, 21), "1d", true},
+		{"15 days before the 1d target", datex.New(2026, time.May, 20), "1d", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := newPriceRepo(t)
+			saveClose(t, repo, "005930", today, 100)
+			saveClose(t, repo, "005930", tc.close, 80)
+			svc := services.NewPriceService(repo).WithTodayProvider(func() time.Time { return today.Time })
+			if _, got := svc.GetStockChangeRates(context.Background(), "005930", []string{tc.period})[tc.period]; got != tc.want {
+				t.Errorf("%s present = %v, want %v", tc.period, got, tc.want)
+			}
+		})
+	}
+}

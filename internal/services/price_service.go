@@ -84,9 +84,9 @@ func (s *PriceService) getOnOrBefore(ctx context.Context, ticker string, date da
 }
 
 // GetStockChangeRates returns rate-of-change (%) for each period from DB.
-// A period key is present only when a cached historical close was found for it;
-// an absent key means "no data that far back", so a stored 0 is a genuine flat
-// return. The map is non-nil but empty when no requested period has history —
+// A period key is present only when a cached close was found at most
+// benchmarkDepositLookback before its target date; an absent key means "no data
+// near that date", so a stored 0 is a genuine flat return. The map is non-nil but empty when no requested period has history —
 // distinct from the nil returned when no current price is available or no valid
 // periods were requested, so callers must not read nil as "no data".
 func (s *PriceService) GetStockChangeRates(ctx context.Context, ticker string, periods []string) map[string]numeric.Decimal {
@@ -119,16 +119,17 @@ func (s *PriceService) GetStockChangeRates(ctx context.Context, ticker string, p
 		target := targetDates[label]
 		targetDate := datex.FromTime(target)
 
-		var pastClose numeric.Decimal
-		if cached := s.getOnOrBefore(ctx, ticker, targetDate); cached != nil && cached.Price.IsPositive() {
-			pastClose = cached.Price
-		}
-
-		if pastClose.IsZero() {
-			// No cached close that far back — omit the key rather than report a
+		// PriceSyncService walks back no further than this from the same target, so
+		// an older close belongs to another checkpoint. Compared as ISO dates: a
+		// scanned date is not at KST midnight.
+		oldest := datex.FromTime(target.Add(-benchmarkDepositLookback))
+		cached := s.getOnOrBefore(ctx, ticker, targetDate)
+		if cached == nil || cached.PriceDate.ISO() < oldest.ISO() {
+			// No close near the target — omit the key rather than report a
 			// misleading 0, which callers cannot tell from a flat return.
 			continue
 		}
+		pastClose := cached.Price
 		rate := numeric.Wrap(
 			currentPrice.Sub(pastClose.Decimal).Div(pastClose.Decimal).Mul(hundred.Decimal),
 		)
