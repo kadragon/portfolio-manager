@@ -27,7 +27,7 @@ group     list | get -id | add -name -target | update -id [-name -target] | dele
 stock     list [-group] | get -id | add -group -ticker | update -id [-ticker -exchange -name -asset-class -security-group] | move -id -group | delete -id
 deposit   list | get -id | add -amount -date [-note] | update -id [-amount -date -note] | delete -id
 holding   list [-account -ticker T -brief] | get -id | add -account -stock -qty | add-by-ticker -account -ticker -qty | bulk -account -updates | update -id -qty | delete -id
-price     list -ticker T [-from DATE -to DATE -limit N] | set -ticker T -date DATE -price P [-currency C -name N -exchange E] | delete -ticker T -date DATE | repair [-confirm]
+price     list -ticker T [-from DATE -to DATE -limit N] | set -ticker T -date DATE -price P [-currency C -name N -exchange E] | delete -ticker T -date DATE | repair [-confirm APPROVAL]
 order-execution list [-limit N] [-ticker T] [-status STATUS]
 dashboard [-no-change-rates] [-sort {value,1d,1m,6m,1y}] [-asc] [-benchmark-mode {lump-sum,timing-matched}]
 ```
@@ -94,11 +94,13 @@ without re-reading the full collection. Never guess or fabricate a UUID.
 - `price repair` lists closes stored under dates the ticker's market did not trade on (left by
   syncs before #227 was fixed). It calls KIS for every ticker with stored history and is a dry run:
   `corrupt` holds the rows to delete, `undetermined` the rows the broker data could not settle,
-  which it never changes. Show the user the dry run first; only after they agree, run it with
-  `-confirm`, which repeats the detection and deletes the `corrupt` rows. Keep that output: it is
-  the only record of the old values. To put a row back, use `price set` with its `ticker`, `date`,
-  `price`, `currency`, `name` and `exchange` (when `name` is empty, pass the ticker). Afterwards
-  run `price-sync` (→ portfolio-sync) to store the prior closes under their own dates.
+  which it never changes. Show the user the dry run first and keep its output, which records the
+  old values. Only after they agree, run it with `-confirm <approval>`, using the `approval` code
+  from that dry run. It repeats the detection and deletes the `corrupt` rows only if they are the
+  same as in the dry run; otherwise it deletes nothing, and the new list needs a new approval. To
+  put a row back, use `price set` with its `ticker`, `date`, `price`, `currency`, `name` and
+  `exchange` (when `name` is empty, pass the ticker). Afterwards run `price-sync`
+  (→ portfolio-sync) to store the prior closes under their own dates.
 - `order-execution list` is read-only and intentionally omits the broker `RawResponse` payload.
 
 ## Presenting results

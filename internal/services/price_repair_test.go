@@ -64,9 +64,20 @@ func (f repairFixture) seed(t *testing.T, ticker, currency string, date datex.Da
 	}
 }
 
+// witness stores a second ticker whose window covers newYear without a row under it,
+// so its response can confirm a closure without being reported itself.
+func (f repairFixture) witness(t *testing.T, ticker, currency string) {
+	t.Helper()
+	f.seed(t, ticker, currency, datex.New(2026, 1, 2), "10", kst(2, 1, 12, 0))
+}
+
+// repair runs a dry run and, with confirm, a second run approved by its code.
 func (f repairFixture) repair(t *testing.T, confirm bool) services.RepairResult {
 	t.Helper()
-	result, err := f.svc.RepairNonTradingCloses(context.Background(), confirm)
+	result, err := f.svc.RepairNonTradingCloses(context.Background(), "")
+	if err == nil && confirm {
+		result, err = f.svc.RepairNonTradingCloses(context.Background(), result.Approval)
+	}
 	if err != nil {
 		t.Fatalf("repair: %v", err)
 	}
@@ -99,6 +110,7 @@ func TestRepairReportsHistoricalRowOnHolidayWithoutWriting(t *testing.T) {
 	created := kst(2, 1, 12, 0)
 	f.seed(t, "005930", "KRW", newYear, "70000", created)
 	f.seed(t, "005930", "KRW", datex.New(2026, 1, 2), "71000", created)
+	f.witness(t, "069500", "KRW")
 
 	result := f.repair(t, false)
 	if got := suspectKeys(result.Corrupt); got != "005930@2026-01-01" {
@@ -150,6 +162,7 @@ func TestRepairLeavesQuoteCreatedEarlyNextDayUndetermined(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newRepairFixture(t, holidayClient(newYear))
 			f.seed(t, "VYM", "USD", newYear, "150", tt.created)
+			f.witness(t, "SPY", "USD")
 
 			result := f.repair(t, true)
 			if got := len(result.Corrupt) == 1; got != tt.corrupt {
@@ -198,10 +211,14 @@ func TestRepairIncompleteResponseMarksNothingCorrupt(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f := newRepairFixture(t, rangeFuncClient{&trackingClient{}, func(string) ([]services.HistoricalPricePoint, error) {
+			f := newRepairFixture(t, rangeFuncClient{&trackingClient{}, func(ticker string) ([]services.HistoricalPricePoint, error) {
+				if ticker == "SPY" {
+					return sessions(before, after), nil
+				}
 				return tt.points, tt.err
 			}})
 			f.seed(t, "VYM", "USD", newYear, "150", kst(2, 1, 12, 0))
+			f.witness(t, "SPY", "USD")
 
 			result := f.repair(t, true)
 			if len(result.Corrupt) != 0 {
@@ -230,26 +247,76 @@ func TestRepairListedDateWithoutCloseIsNotAClosure(t *testing.T) {
 	}
 }
 
-// One ticker's missing session is a halt or a data hole when its market traded,
-// but another market trading that day says nothing.
-func TestRepairComparesTickersOfTheSameMarket(t *testing.T) {
+// One ticker's missing session may be a halt or a data hole, so a second ticker of
+// the same currency has to show the closure too.
+func TestRepairNeedsSecondTickerOfSameCurrency(t *testing.T) {
 	before, after := datex.New(2025, 12, 31), datex.New(2026, 1, 2)
+	tests := []struct {
+		name     string
+		currency string
+		points   []services.HistoricalPricePoint
+		err      error
+		corrupt  bool
+	}{
+		{"second ticker shows the closure", "USD", sessions(before, after), nil, true},
+		{"second ticker traded", "USD", sessions(before, newYear, after), nil, false},
+		{"second ticker failed", "USD", nil, errors.New("simulated outage"), false},
+		{"second ticker does not cover the date", "USD", sessions(after), nil, false},
+		{"only another currency", "KRW", sessions(before, after), nil, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newRepairFixture(t, rangeFuncClient{&trackingClient{}, func(ticker string) ([]services.HistoricalPricePoint, error) {
+				if ticker == "VYM" {
+					return sessions(before, after), nil
+				}
+				return tt.points, tt.err
+			}})
+			f.seed(t, "VYM", "USD", newYear, "150", kst(2, 1, 12, 0))
+			f.witness(t, "OTHER", tt.currency)
+
+			result := f.repair(t, false)
+			if got := suspectKeys(result.Corrupt) == "VYM@2026-01-01"; got != tt.corrupt {
+				t.Errorf("corrupt = %+v, want corrupt %v", result.Corrupt, tt.corrupt)
+			}
+			if got := strings.Contains(suspectKeys(result.Undetermined), "VYM@2026-01-01"); got == tt.corrupt {
+				t.Errorf("undetermined = %+v, want VYM listed %v", result.Undetermined, !tt.corrupt)
+			}
+		})
+	}
+}
+
+// A ticker whose request failed in the dry run may turn corrupt in the next run.
+// The user has not seen that row, so nothing may be deleted.
+func TestRepairDeletesNothingWhenRowsDifferFromApproval(t *testing.T) {
+	ctx := context.Background()
+	failing := true
 	f := newRepairFixture(t, rangeFuncClient{&trackingClient{}, func(ticker string) ([]services.HistoricalPricePoint, error) {
-		if ticker == "SPY" {
-			return sessions(before, newYear, after), nil
+		if ticker == "VYM" && failing {
+			return nil, errors.New("simulated outage")
 		}
-		return sessions(before, after), nil
+		return sessions(datex.New(2025, 12, 31), datex.New(2026, 1, 2)), nil
 	}})
-	for ticker, currency := range map[string]string{"005930": "KRW", "SPY": "USD", "VYM": "USD"} {
-		f.seed(t, ticker, currency, newYear, "150", kst(2, 1, 12, 0))
+	for _, ticker := range []string{"QQQ", "SPY", "VYM"} {
+		f.seed(t, ticker, "USD", newYear, "150", kst(2, 1, 12, 0))
+	}
+	dry := f.repair(t, false)
+	if got := suspectKeys(dry.Corrupt); got != "QQQ@2026-01-01 SPY@2026-01-01" {
+		t.Fatalf("dry run corrupt = %q", got)
 	}
 
-	result := f.repair(t, false)
-	if got := suspectKeys(result.Corrupt); got != "005930@2026-01-01" {
-		t.Errorf("corrupt = %q, want only the KRW row", got)
+	failing = false
+	result, err := f.svc.RepairNonTradingCloses(ctx, dry.Approval)
+	if !errors.Is(err, services.ErrRepairNotApproved) {
+		t.Fatalf("err = %v, want ErrRepairNotApproved", err)
 	}
-	if got := suspectKeys(result.Undetermined); got != "VYM@2026-01-01" {
-		t.Errorf("undetermined = %q, want VYM", got)
+	if len(result.Corrupt) != 3 {
+		t.Errorf("corrupt = %+v, want the new list for review", result.Corrupt)
+	}
+	for _, ticker := range []string{"QQQ", "SPY", "VYM"} {
+		if !hasClose(t, f.prices, ticker, newYear) {
+			t.Errorf("%s was deleted without approval", ticker)
+		}
 	}
 }
 
@@ -288,6 +355,7 @@ func TestRepairConfirmedThenSyncStoresPriorClose(t *testing.T) {
 	}
 	f.seed(t, "VYM", "USD", holiday, "999", time.Now())
 	f.seed(t, "VYM", "USD", next, "151", time.Now())
+	f.seed(t, "SPY", "USD", next, "500", time.Now())
 
 	reported := suspectKeys(f.repair(t, false).Corrupt)
 	result := f.repair(t, true)
@@ -322,10 +390,10 @@ func TestRepairStopsOnCancellation(t *testing.T) {
 	for i := range 2 {
 		f.seed(t, fmt.Sprintf("T%d", i), "USD", newYear, "150", kst(2, 1, 12, 0))
 	}
-	if _, err := f.svc.RepairNonTradingCloses(ctx, true); !errors.Is(err, context.Canceled) {
+	if _, err := f.svc.RepairNonTradingCloses(ctx, ""); !errors.Is(err, context.Canceled) {
 		t.Fatalf("err = %v, want context.Canceled", err)
 	}
 	if !hasClose(t, f.prices, "T0", newYear) {
-		t.Error("a canceled run deleted a row")
+		t.Error("a canceled run lost a row")
 	}
 }

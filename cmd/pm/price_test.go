@@ -221,41 +221,51 @@ func TestPriceRepairDeletesOnlyWithConfirm(t *testing.T) {
 		t.Fatalf("seed price: %v", err)
 	}
 
-	for _, tt := range []struct {
-		args   []string
-		status string
-		stored bool
-	}{
-		{[]string{"repair"}, "dry_run", true},
-		{[]string{"repair", "-confirm"}, "repaired", false},
-	} {
-		out := captureStdout(t, func() {
-			if err := runPrice(ctx, c, tt.args); err != nil {
-				t.Fatalf("price %v: %v", tt.args, err)
+	// A second ticker's response has to confirm the closure.
+	if _, err := c.StockPrices.Save(ctx, "SPY", datex.New(2026, 1, 2), p, "USD", "SPY", sql.NullString{}); err != nil {
+		t.Fatalf("seed second ticker: %v", err)
+	}
+
+	type output struct {
+		Status   string
+		Approval string
+		Corrupt  []services.SuspectClose
+	}
+	repair := func(wantErr bool, args ...string) output {
+		t.Helper()
+		printed := captureStdout(t, func() {
+			if err := runPrice(ctx, c, append([]string{"repair"}, args...)); (err != nil) != wantErr {
+				t.Fatalf("price repair %v: err = %v, want error %v", args, err, wantErr)
 			}
 		})
-		var got struct {
-			Status  string
-			Corrupt []services.SuspectClose
+		var got output
+		if err := json.Unmarshal([]byte(printed), &got); err != nil {
+			t.Fatalf("decode %q: %v", printed, err)
 		}
-		if err := json.Unmarshal([]byte(out), &got); err != nil {
-			t.Fatalf("decode %q: %v", out, err)
-		}
-		if got.Status != tt.status || len(got.Corrupt) != 1 {
-			t.Fatalf("price %v = %+v, want status %s with one row", tt.args, got, tt.status)
+		return got
+	}
+	check := func(got output, status string, deleted bool) {
+		t.Helper()
+		if got.Status != status || len(got.Corrupt) != 1 {
+			t.Fatalf("output = %+v, want status %s with one row", got, status)
 		}
 		row := got.Corrupt[0]
-		if row.Ticker != "AAPL" || row.Date != "2026-01-01" || row.Price != "100" || row.Reason == "" || row.Deleted == tt.stored {
-			t.Errorf("price %v row = %+v", tt.args, row)
+		if row.Ticker != "AAPL" || row.Date != "2026-01-01" || row.Price != "100" || row.Reason == "" || row.Deleted != deleted {
+			t.Errorf("row = %+v, want AAPL 2026-01-01 at 100, deleted %v", row, deleted)
 		}
 		stored, err := c.StockPrices.GetByTickerAndDate(ctx, "AAPL", holiday)
 		if err != nil {
 			t.Fatalf("get price: %v", err)
 		}
-		if (stored != nil) != tt.stored {
-			t.Errorf("after price %v: stored = %v, want %v", tt.args, stored != nil, tt.stored)
+		if (stored == nil) != deleted {
+			t.Errorf("row stored = %v, want deleted %v", stored != nil, deleted)
 		}
 	}
+
+	dry := repair(false)
+	check(dry, "dry_run", false)
+	check(repair(true, "-confirm", "wrong"), "failed", false)
+	check(repair(false, "-confirm", dry.Approval), "repaired", true)
 }
 
 func TestPriceRepairRejectsBadInvocation(t *testing.T) {

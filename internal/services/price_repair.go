@@ -2,8 +2,12 @@ package services
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"time"
 
 	"github.com/kadragon/portfolio-manager/internal/datex"
@@ -37,22 +41,30 @@ type SuspectClose struct {
 // RepairResult reports one RepairNonTradingCloses pass. Undetermined rows are
 // never changed: the evidence does not settle whether they are corrupt.
 type RepairResult struct {
+	// Approval identifies the exact Corrupt rows and values. A run deletes them only
+	// when given the same code, so it cannot delete a row the user did not review.
+	Approval     string         `json:"approval"`
 	Corrupt      []SuspectClose `json:"corrupt"`
 	Undetermined []SuspectClose `json:"undetermined"`
 }
 
+// ErrRepairNotApproved reports that the corrupt rows differ from the approved ones.
+var ErrRepairNotApproved = errors.New("corrupt rows differ from the approved dry run, nothing deleted")
+
 // repairWindow is a group of one ticker's stored rows checked by one request.
 type repairWindow struct {
 	rows   []models.StockPrice
-	traded []datex.Date // dates the broker listed, unordered; nil when the request failed
+	traded []string // ISO dates the broker listed, unordered; nil when the request failed
 }
 
 // RepairNonTradingCloses finds closes stored under dates their market did not
-// trade on, and deletes them when confirm is set. Deleting is the whole repair:
-// the next SyncOnce then stores the prior close under the date it traded on.
+// trade on. With an empty approval it only reports them. With the Approval code of
+// an earlier report it deletes them, unless the rows found now differ from that
+// report. Deleting is the whole repair: the next SyncOnce then stores the prior
+// close under the date it traded on.
 //
 // On an error the result still lists the rows already deleted.
-func (s *PriceSyncService) RepairNonTradingCloses(ctx context.Context, confirm bool) (RepairResult, error) {
+func (s *PriceSyncService) RepairNonTradingCloses(ctx context.Context, approval string) (RepairResult, error) {
 	result := RepairResult{Corrupt: []SuspectClose{}, Undetermined: []SuspectClose{}}
 	stored, err := s.stockPrices.ListAll(ctx)
 	if err != nil {
@@ -60,9 +72,6 @@ func (s *PriceSyncService) RepairNonTradingCloses(ctx context.Context, confirm b
 	}
 
 	windows := repairWindows(stored)
-	// openDays holds every date any ticker of a currency traded on. A date missing
-	// for one ticker only is a halt or a data hole, not a market closure.
-	openDays := map[string]bool{}
 	for i := range windows {
 		if i > 0 {
 			delay(ctx)
@@ -70,16 +79,12 @@ func (s *PriceSyncService) RepairNonTradingCloses(ctx context.Context, confirm b
 		if ctx.Err() != nil {
 			return result, ctx.Err()
 		}
-		w := &windows[i]
-		w.traded = s.fetchTradedDates(w.rows)
-		for _, d := range w.traded {
-			openDays[w.rows[0].Currency+d.ISO()] = true
-		}
+		windows[i].traded = s.fetchTradedDates(windows[i].rows)
 	}
 
 	for _, w := range windows {
 		for _, row := range w.rows {
-			corrupt, reason := judgeStoredClose(row, w.traded, openDays[row.Currency+row.PriceDate.ISO()])
+			corrupt, reason := judgeStoredClose(row, w.traded, windows)
 			switch {
 			case corrupt:
 				result.Corrupt = append(result.Corrupt, newSuspectClose(row, reason))
@@ -88,8 +93,12 @@ func (s *PriceSyncService) RepairNonTradingCloses(ctx context.Context, confirm b
 			}
 		}
 	}
-	if !confirm {
+	result.Approval = approvalCode(result.Corrupt)
+	if approval == "" {
 		return result, nil
+	}
+	if approval != result.Approval {
+		return result, ErrRepairNotApproved
 	}
 
 	for i := range result.Corrupt {
@@ -103,6 +112,16 @@ func (s *PriceSyncService) RepairNonTradingCloses(ctx context.Context, confirm b
 		}
 	}
 	return result, nil
+}
+
+// approvalCode hashes the stored values of rows. Reasons are left out: they name
+// neighboring sessions, not what a run would delete.
+func approvalCode(rows []SuspectClose) string {
+	h := sha256.New()
+	for _, r := range rows {
+		_, _ = fmt.Fprintf(h, "%q %q %q %q %q %q\n", r.Ticker, r.Date, r.Price, r.Currency, r.Name, r.Exchange)
+	}
+	return hex.EncodeToString(h.Sum(nil))[:12]
 }
 
 // repairWindows groups the rows worth checking, which arrive ordered by ticker and
@@ -131,7 +150,7 @@ func repairWindows(stored []models.StockPrice) []repairWindow {
 
 // fetchTradedDates returns the dates the broker lists around one window's rows, or
 // nil when the request fails.
-func (s *PriceSyncService) fetchTradedDates(rows []models.StockPrice) []datex.Date {
+func (s *PriceSyncService) fetchTradedDates(rows []models.StockPrice) []string {
 	first, last := rows[0], rows[len(rows)-1]
 	start := datex.FromTime(first.PriceDate.Time.AddDate(0, 0, -maxClosureDays))
 	end := datex.FromTime(last.PriceDate.Time.AddDate(0, 0, maxClosureDays))
@@ -143,38 +162,66 @@ func (s *PriceSyncService) fetchTradedDates(rows []models.StockPrice) []datex.Da
 		log.Printf("price repair: traded dates %s %s..%s: %v", last.Ticker, start.ISO(), end.ISO(), err)
 		return nil
 	}
-	dates := make([]datex.Date, 0, len(points))
+	dates := make([]string, 0, len(points))
 	for _, p := range points {
-		dates = append(dates, p.Date)
+		dates = append(dates, p.Date.ISO())
 	}
 	return dates
 }
 
-// judgeStoredClose decides one row created after its own date. An empty reason
-// means the row is fine; a reason without corrupt means the evidence is not enough.
-func judgeStoredClose(row models.StockPrice, traded []datex.Date, marketOpen bool) (corrupt bool, reason string) {
-	date := row.PriceDate.ISO()
-	// The response vouches only for the span between the sessions it lists, so the
-	// date needs a session on each side.
-	var before, after datex.Date
+// showsClosure reports whether one response lists sessions on both sides of date,
+// no further apart than a market closure can last, and none on date itself. A
+// response vouches only for the span between the sessions it lists. before and
+// after are the nearest sessions.
+func showsClosure(traded []string, date string) (before, after string, ok bool) {
 	for _, d := range traded {
-		switch iso := d.ISO(); {
-		case iso == date:
-			return false, ""
-		case iso < date && (before.Time.IsZero() || iso > before.ISO()):
-			before = d
-		case iso > date && (after.Time.IsZero() || iso < after.ISO()):
+		switch {
+		case d == date:
+			return "", "", false
+		case d < date:
+			before = max(before, d)
+		case after == "" || d < after:
 			after = d
 		}
 	}
-	if before.Time.IsZero() || after.Time.IsZero() {
-		return false, "broker response does not cover this date"
+	if before == "" || after == "" {
+		return before, after, false
 	}
-	if after.Time.After(before.Time.AddDate(0, 0, maxClosureDays)) {
-		return false, fmt.Sprintf("broker lists no session between %s and %s, too long for a market closure", before.ISO(), after.ISO())
+	from, err := datex.ParseDate(before)
+	if err != nil {
+		return before, after, false
 	}
-	if marketOpen {
-		return false, "broker lists no session for this ticker, but other tickers in the same currency traded"
+	return before, after, after <= datex.FromTime(from.Time.AddDate(0, 0, maxClosureDays)).ISO()
+}
+
+// judgeStoredClose decides one row created after its own date. An empty reason
+// means the row is fine; a reason without corrupt means the evidence is not enough.
+// One ticker's missing session may be a halt or a hole in the broker's data, so the
+// closure needs a second ticker of the same currency that shows it too, and none
+// that traded.
+func judgeStoredClose(row models.StockPrice, traded []string, windows []repairWindow) (corrupt bool, reason string) {
+	date := row.PriceDate.ISO()
+	if slices.Contains(traded, date) {
+		return false, ""
+	}
+	before, after, ok := showsClosure(traded, date)
+	if !ok {
+		return false, "broker response does not show whether the market traded on this date"
+	}
+	confirmed := false
+	for _, w := range windows {
+		if w.rows[0].Currency != row.Currency || w.rows[0].Ticker == row.Ticker {
+			continue
+		}
+		if slices.Contains(w.traded, date) {
+			return false, fmt.Sprintf("broker lists no session for this ticker, but %s traded", w.rows[0].Ticker)
+		}
+		if _, _, ok := showsClosure(w.traded, date); ok {
+			confirmed = true
+		}
+	}
+	if !confirmed {
+		return false, "broker lists no session for this ticker, but no other ticker in the same currency confirms a closure"
 	}
 	// Until 09:00 KST the next day it is still price_date in UTC. The former Docker
 	// deployment dated current quotes by a UTC clock, and a sync that crosses KST
@@ -183,7 +230,7 @@ func judgeStoredClose(row models.StockPrice, traded []datex.Date, marketOpen boo
 	if row.CreatedAt.UTC().Format(time.DateOnly) <= date {
 		return false, fmt.Sprintf("market closed, but the row was created early on %s and may be a current quote", created)
 	}
-	return true, fmt.Sprintf("market closed: no session between %s and %s; row created %s", before.ISO(), after.ISO(), created)
+	return true, fmt.Sprintf("market closed: no session between %s and %s; row created %s", before, after, created)
 }
 
 func newSuspectClose(row models.StockPrice, reason string) SuspectClose {

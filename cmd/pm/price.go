@@ -135,11 +135,12 @@ func priceDelete(ctx context.Context, c *container.Container, args []string) err
 }
 
 // priceRepair lists closes stored under dates their market did not trade on, and
-// deletes them only with -confirm. The result is printed even when a delete fails
+// deletes them only when -confirm carries the approval code of a dry run that found
+// the same rows. The result is printed even when a delete fails
 // partway, because it is the only record of the values already removed.
 func priceRepair(ctx context.Context, c *container.Container, args []string) error {
 	fs := flag.NewFlagSet("pm price repair", flag.ContinueOnError)
-	confirm := fs.Bool("confirm", false, "delete the corrupt rows (default: dry run)")
+	confirm := fs.String("confirm", "", "approval code printed by the dry run; deletes exactly the rows it listed")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
@@ -155,7 +156,7 @@ func priceRepair(ctx context.Context, c *container.Container, args []string) err
 	switch {
 	case repairErr != nil:
 		status = "failed"
-	case *confirm:
+	case *confirm != "":
 		status = "repaired"
 	}
 	if err := printJSON(struct {
