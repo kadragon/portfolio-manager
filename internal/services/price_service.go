@@ -14,20 +14,6 @@ import (
 // supportedPeriods is the set of valid change-rate period labels.
 var supportedPeriods = map[string]bool{"1d": true, "1m": true, "6m": true, "1y": true}
 
-// orderToPrice maps order-form exchange codes to price-form codes (KIS convention).
-var orderToPrice = map[string]string{
-	"NAS": "NASD",
-	"NYS": "NYSE",
-	"AMS": "AMEX",
-}
-
-// priceToOrder is the reverse mapping.
-var priceToOrder = map[string]string{
-	"NASD": "NAS",
-	"NYSE": "NYS",
-	"AMEX": "AMS",
-}
-
 // PriceService resolves stock prices from the DB cache only.
 // PriceSyncService owns live API access and keeps the DB up to date.
 type PriceService struct {
@@ -49,21 +35,15 @@ func (s *PriceService) WithTodayProvider(fn func() time.Time) *PriceService {
 	return s
 }
 
-// GetStockPrice returns (price, currency, name, exchange) for ticker from DB.
+// GetStockPrice returns (price, currency, name) for ticker from DB.
 // Returns today's price if available, otherwise the most recent cached price.
 // Returns zero when no data exists.
-func (s *PriceService) GetStockPrice(ctx context.Context, ticker, preferredExchange string) (numeric.Decimal, string, string, string) {
-	orderExch := toOrderExchange(preferredExchange)
+func (s *PriceService) GetStockPrice(ctx context.Context, ticker string) (numeric.Decimal, string, string) {
 	today := datex.FromTime(s.todayProvider())
 	if sp := s.loadCached(ctx, ticker, today); sp != nil {
-		return sp.Price, sp.Currency, sp.Name, toOrderExchange(sp.Exchange.String)
+		return sp.Price, sp.Currency, sp.Name
 	}
-	return numeric.Zero, "KRW", "", orderExch
-}
-
-// GetCachedPrice returns the stored price for (ticker, date) from the DB, or nil.
-func (s *PriceService) GetCachedPrice(ctx context.Context, ticker string, date datex.Date) *models.StockPrice {
-	return s.loadCached(ctx, ticker, date)
+	return numeric.Zero, "KRW", ""
 }
 
 // loadCached returns today's price or, if absent, the most-recent stored price (stale fallback).
@@ -105,7 +85,7 @@ func (s *PriceService) getOnOrBefore(ctx context.Context, ticker string, date da
 // return. The map is non-nil but empty when no requested period has history —
 // distinct from the nil returned when no current price is available or no valid
 // periods were requested, so callers must not read nil as "no data".
-func (s *PriceService) GetStockChangeRates(ctx context.Context, ticker, preferredExchange string, periods []string) map[string]numeric.Decimal {
+func (s *PriceService) GetStockChangeRates(ctx context.Context, ticker string, periods []string) map[string]numeric.Decimal {
 	if s.stockPrices == nil {
 		return nil
 	}
@@ -122,7 +102,7 @@ func (s *PriceService) GetStockChangeRates(ctx context.Context, ticker, preferre
 		return nil
 	}
 
-	currentPrice, _, _, _ := s.GetStockPrice(ctx, ticker, preferredExchange)
+	currentPrice, _, _ := s.GetStockPrice(ctx, ticker)
 	if currentPrice.IsZero() {
 		return nil
 	}
@@ -159,7 +139,7 @@ func (s *PriceService) GetStockChangeSince(ctx context.Context, ticker string, s
 	if s.stockPrices == nil || startDate.Time.IsZero() {
 		return nil
 	}
-	currentPrice, _, _, _ := s.GetStockPrice(ctx, ticker, "")
+	currentPrice, _, _ := s.GetStockPrice(ctx, ticker)
 	if currentPrice.IsZero() {
 		return nil
 	}
@@ -226,20 +206,6 @@ func prevBizDay(t time.Time) time.Time {
 	default:
 		return t
 	}
-}
-
-func toOrderExchange(e string) string {
-	if v, ok := priceToOrder[e]; ok {
-		return v
-	}
-	return e
-}
-
-func toPriceExchange(e string) string {
-	if v, ok := orderToPrice[e]; ok {
-		return v
-	}
-	return e
 }
 
 // GetPriceOnOrBefore returns the most recent cached close at or before date

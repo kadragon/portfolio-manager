@@ -380,12 +380,6 @@ func decimalString(value *numeric.Decimal) any {
 	return value.String()
 }
 
-// ValidateAccount confirms KIS credentials by fetching a balance snapshot.
-func (s *KisAccountSyncService) ValidateAccount(cano, acntPrdtCd string) error {
-	_, err := s.client.FetchAccountSnapshot(cano, acntPrdtCd)
-	return err
-}
-
 func (s *KisAccountSyncService) getOrCreateSyncGroupID(ctx context.Context) (uuidx.UUID, error) {
 	groups, err := s.groups.ListAll(ctx)
 	if err != nil {

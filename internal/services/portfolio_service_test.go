@@ -124,9 +124,8 @@ func TestGetPortfolioSummaryWithData(t *testing.T) {
 	if summary == nil {
 		t.Fatal("summary is nil")
 	}
-	groupRows := services.ComputeGroupSummary(summary)
-	if len(groupRows) == 0 {
-		t.Error("ComputeGroupSummary returned empty rows for non-empty portfolio")
+	if len(summary.Holdings) != 1 || summary.TotalStockValue.String() != "740000" {
+		t.Errorf("holdings=%d stock value=%s, want 1 holding worth 740000", len(summary.Holdings), summary.TotalStockValue)
 	}
 }
 

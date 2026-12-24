@@ -39,7 +39,7 @@ func TestGetStockPriceFromDB(t *testing.T) {
 	}
 
 	svc := services.NewPriceService(r)
-	price, currency, name, _ := svc.GetStockPrice(ctx, "005930", "")
+	price, currency, name := svc.GetStockPrice(ctx, "005930")
 	if !price.IsPositive() {
 		t.Errorf("want positive price, got %v", price)
 	}
@@ -69,7 +69,7 @@ func TestGetStockPriceConcurrentAccess(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			price, currency, _, _ := svc.GetStockPrice(ctx, "005930", "")
+			price, currency, _ := svc.GetStockPrice(ctx, "005930")
 			if !price.IsPositive() || currency != "KRW" {
 				t.Errorf("unexpected price result: %s %s", price.String(), currency)
 			}
@@ -85,7 +85,7 @@ func TestGetStockPriceNoData(t *testing.T) {
 	svc := services.NewPriceService(r)
 	ctx := context.Background()
 
-	price, _, _, _ := svc.GetStockPrice(ctx, "005930", "")
+	price, _, _ := svc.GetStockPrice(ctx, "005930")
 	if !price.IsZero() {
 		t.Errorf("want zero price with empty cache, got %v", price)
 	}
@@ -106,7 +106,7 @@ func TestGetStockPriceStaleReturn(t *testing.T) {
 	}
 
 	svc := services.NewPriceService(r)
-	price, currency, _, _ := svc.GetStockPrice(ctx, "VYM", "AMEX")
+	price, currency, _ := svc.GetStockPrice(ctx, "VYM")
 	if price.IsZero() {
 		t.Error("want stale price from cache, got zero")
 	}
@@ -118,37 +118,13 @@ func TestGetStockPriceStaleReturn(t *testing.T) {
 	}
 }
 
-func TestGetCachedPrice(t *testing.T) {
-	r := newPriceRepo(t)
-	ctx := context.Background()
-
-	d, _ := datex.ParseDate("2026-01-15")
-	p, _ := numeric.FromString("74000")
-	_, err := r.Save(ctx, "005930", d, p, "KRW", "삼성전자", sql.NullString{})
-	if err != nil {
-		t.Fatalf("save: %v", err)
-	}
-
-	svc := services.NewPriceService(r)
-	got := svc.GetCachedPrice(ctx, "005930", d)
-	if got == nil {
-		t.Fatal("want non-nil cached price, got nil")
-	}
-	if !got.Price.IsPositive() {
-		t.Errorf("want positive price, got %v", got.Price)
-	}
-	if got.Ticker != "005930" {
-		t.Errorf("want ticker 005930, got %s", got.Ticker)
-	}
-}
-
 // TestGetStockChangeRatesNoData returns nil when DB has no price data.
 func TestGetStockChangeRatesNoData(t *testing.T) {
 	r := newPriceRepo(t)
 	svc := services.NewPriceService(r)
 	ctx := context.Background()
 
-	result := svc.GetStockChangeRates(ctx, "005930", "", []string{"1d"})
+	result := svc.GetStockChangeRates(ctx, "005930", []string{"1d"})
 	if result != nil {
 		t.Errorf("want nil result with no data, got %v", result)
 	}
@@ -159,7 +135,7 @@ func TestGetStockChangeRatesEmptyPeriods(t *testing.T) {
 	svc := services.NewPriceService(r)
 	ctx := context.Background()
 
-	result := svc.GetStockChangeRates(ctx, "005930", "", []string{})
+	result := svc.GetStockChangeRates(ctx, "005930", []string{})
 	if result != nil {
 		t.Errorf("want nil for empty periods, got %v", result)
 	}
@@ -184,7 +160,7 @@ func TestGetStockChangeRatesFromDB(t *testing.T) {
 	_, _ = r.Save(ctx, "005930", pastDate, pastP, "KRW", "삼성전자", sql.NullString{})
 
 	svc := services.NewPriceService(r).WithTodayProvider(func() time.Time { return fixedToday })
-	result := svc.GetStockChangeRates(ctx, "005930", "", []string{"1y"})
+	result := svc.GetStockChangeRates(ctx, "005930", []string{"1y"})
 	if result == nil {
 		t.Fatal("want non-nil result, got nil")
 	}
@@ -226,7 +202,7 @@ func TestGetStockChangeRatesOmitsMissingHistory(t *testing.T) {
 	}
 	svc := services.NewPriceService(r).WithTodayProvider(func() time.Time { return today })
 
-	result := svc.GetStockChangeRates(ctx, "005930", "", []string{"1y", "1m"})
+	result := svc.GetStockChangeRates(ctx, "005930", []string{"1y", "1m"})
 	if result == nil {
 		t.Fatal("want non-nil map, got nil")
 	}
@@ -268,7 +244,7 @@ func TestGetStockChangeRatesEmptyWhenNoPeriodHasHistory(t *testing.T) {
 	}
 	svc := services.NewPriceService(r).WithTodayProvider(func() time.Time { return today })
 
-	result := svc.GetStockChangeRates(ctx, "005930", "", []string{"1y", "6m", "1m", "1d"})
+	result := svc.GetStockChangeRates(ctx, "005930", []string{"1y", "6m", "1m", "1d"})
 	if result == nil {
 		t.Fatal("want non-nil empty map, got nil")
 	}
@@ -341,7 +317,7 @@ func TestGetStockChangeRatesMonthEndTargetDate(t *testing.T) {
 			}
 			svc := services.NewPriceService(r).WithTodayProvider(func() time.Time { return today })
 
-			result := svc.GetStockChangeRates(ctx, "005930", "", []string{tc.period})
+			result := svc.GetStockChangeRates(ctx, "005930", []string{tc.period})
 			if got := result[tc.period].String(); got != tc.wantRate {
 				t.Errorf("%s rate = %s, want %s", tc.period, got, tc.wantRate)
 			}
@@ -369,7 +345,7 @@ func TestGetStockChangeRatesNearestPastDate(t *testing.T) {
 	_, _ = r.Save(ctx, "005930", pastDate, pastP, "KRW", "삼성전자", sql.NullString{})
 
 	svc := services.NewPriceService(r).WithTodayProvider(func() time.Time { return fixedToday })
-	result := svc.GetStockChangeRates(ctx, "005930", "", []string{"1y"})
+	result := svc.GetStockChangeRates(ctx, "005930", []string{"1y"})
 	if result == nil {
 		t.Fatal("want non-nil result, got nil")
 	}

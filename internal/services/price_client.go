@@ -22,7 +22,7 @@ type HistoricalPricePoint struct {
 // Implemented by KIS clients in Phase 6 continuation / Phase 8.
 type PriceClient interface {
 	// GetPrice returns the current quote for a ticker.
-	// preferredExchange is the order-form exchange code (e.g. "NASD", "NYSE") or empty.
+	// preferredExchange is the long exchange code (e.g. "NASD", "NYSE") or empty.
 	GetPrice(ticker string, preferredExchange string) (PriceQuote, error)
 	// GetHistoricalClose returns the closing price for a past date.
 	GetHistoricalClose(ticker string, date datex.Date, preferredExchange string) (float64, error)

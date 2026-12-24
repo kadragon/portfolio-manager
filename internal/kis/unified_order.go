@@ -3,14 +3,9 @@ package kis
 import (
 	"context"
 	"fmt"
-)
 
-// orderExchangeMap converts price-form overseas exchange codes to order-form.
-var orderExchangeMap = map[string]string{
-	"NAS": "NASD",
-	"NYS": "NYSE",
-	"AMS": "AMEX",
-}
+	"github.com/kadragon/portfolio-manager/internal/models"
+)
 
 const defaultOrderExchange = "NASD"
 
@@ -21,7 +16,7 @@ type UnifiedOrderClient struct {
 }
 
 // PlaceOrder routes to domestic or overseas client based on ticker length.
-// exchange should be the order-form code (NASD/NYSE/AMEX) or price-form (NAS/NYS/AMS).
+// exchange may be the long (NASD/NYSE/AMEX) or short (NAS/NYS/AMS) code.
 // price is the limit price (empty = market order); see the underlying clients.
 func (c *UnifiedOrderClient) PlaceOrder(ctx context.Context, ticker, side string, quantity int, exchange string, price string) (map[string]any, error) {
 	if IsDomesticTicker(ticker) {
@@ -41,8 +36,5 @@ func normalizeOrderExchange(exchange string) string {
 	if exchange == "" {
 		return defaultOrderExchange
 	}
-	if mapped, ok := orderExchangeMap[exchange]; ok {
-		return mapped
-	}
-	return exchange
+	return models.LongExchangeCode(exchange)
 }

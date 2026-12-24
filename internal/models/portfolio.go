@@ -1,8 +1,6 @@
 package models
 
 import (
-	"time"
-
 	"github.com/kadragon/portfolio-manager/internal/datex"
 	"github.com/kadragon/portfolio-manager/internal/numeric"
 )
@@ -28,12 +26,6 @@ type StockHoldingWithPrice struct {
 type GroupHoldings struct {
 	Group         Group
 	StockHoldings []StockHolding
-}
-
-// GroupHoldingsWithPrice is a group with priced holdings.
-type GroupHoldingsWithPrice struct {
-	Group         Group
-	StockHoldings []StockHoldingWithPrice
 }
 
 // PortfolioSummary aggregates valuation and return-rate data.
@@ -76,22 +68,4 @@ type BenchmarkReturn struct {
 type GroupHoldingPair struct {
 	Group   Group
 	Holding StockHoldingWithPrice
-}
-
-// GroupSummaryRow is one row in the group allocation summary table.
-type GroupSummaryRow struct {
-	Group     Group
-	Total     numeric.Decimal
-	ActualPct numeric.Decimal
-	TargetPct numeric.Decimal
-	DiffPct   numeric.Decimal
-	DiffVal   numeric.Decimal
-}
-
-// InvestmentAge returns elapsed days since first deposit. Returns -1 if unknown.
-func (s *PortfolioSummary) InvestmentAge(today time.Time) int {
-	if s.FirstDepositDate == nil {
-		return -1
-	}
-	return int(today.Sub(s.FirstDepositDate.Time).Hours() / 24)
 }
