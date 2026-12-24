@@ -75,7 +75,8 @@ already cached in `stock_prices` — use this when a ticker's history has a gap 
 past date, e.g. an exchange-routing bug that silently stopped updating it) or when a "how did
 this move over period X" question needs days `price-sync`'s fixed 1y/6m/1m/1d checkpoints don't
 cover. Returns `{"Ticker", "Requested", "Saved", "Skipped"}` — `Skipped` counts dates already
-cached (existing rows are never overwritten; past data is immutable). Internally chunks ranges
+cached (confirmed closes are never overwritten; a quote saved before that day's session closed is
+replaced and counts as `Saved`). Internally chunks ranges
 over ~90 days into multiple KIS calls (its period-endpoint caps around 100 rows per call), with
 the same `syncCallDelay` pacing as `price-sync`.
 

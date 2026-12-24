@@ -142,6 +142,14 @@ func (c *trackingClient) GetHistoricalRange(ticker string, start, end datex.Date
 
 func newSyncRepos(t *testing.T) (*repositories.StockPriceRepository, *repositories.StockRepository, *repositories.GroupRepository, *repositories.DepositRepository) {
 	t.Helper()
+	_, prices, stocks, groups, deposits := newSyncReposWithDB(t)
+	return prices, stocks, groups, deposits
+}
+
+// newSyncReposWithDB also hands out the raw database, for tests that need a row
+// saved at a particular moment: the repository always stamps the current time.
+func newSyncReposWithDB(t *testing.T) (*sql.DB, *repositories.StockPriceRepository, *repositories.StockRepository, *repositories.GroupRepository, *repositories.DepositRepository) {
+	t.Helper()
 	// Nothing here talks to KIS, so the rate-limit pacing is pure wall clock.
 	services.SetSyncCallDelayForTest(t, 0)
 	sqlDB, q, err := db.OpenMemory()
@@ -149,7 +157,8 @@ func newSyncRepos(t *testing.T) (*repositories.StockPriceRepository, *repositori
 		t.Fatalf("open memory: %v", err)
 	}
 	t.Cleanup(func() { _ = sqlDB.Close() })
-	return repositories.NewStockPriceRepository(q),
+	return sqlDB,
+		repositories.NewStockPriceRepository(q),
 		repositories.NewStockRepository(q),
 		repositories.NewGroupRepository(q),
 		repositories.NewDepositRepository(q)
@@ -646,7 +655,7 @@ func TestPriceSyncServiceFetchesOnlyFirstDepositForDashboardBenchmarks(t *testin
 }
 
 func TestPriceSyncServiceSkipsHistoricalWhenPresent(t *testing.T) {
-	priceRepo, stockRepo, groupRepo, depositRepo := newSyncRepos(t)
+	sqlDB, priceRepo, stockRepo, groupRepo, depositRepo := newSyncReposWithDB(t)
 	ctx := context.Background()
 
 	g, _ := groupRepo.Create(ctx, "test", 0)
@@ -664,6 +673,7 @@ func TestPriceSyncServiceSkipsHistoricalWhenPresent(t *testing.T) {
 	client.mu.Lock()
 	firstHistCalls := len(client.histCalls)
 	client.mu.Unlock()
+	confirmHistoricalRows(t, sqlDB)
 
 	// Second sync: all historical dates now in DB → zero new hist calls.
 	client.mu.Lock()
