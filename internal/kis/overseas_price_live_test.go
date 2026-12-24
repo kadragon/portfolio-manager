@@ -18,6 +18,8 @@ import (
 	"os"
 	"testing"
 	"time"
+
+	"github.com/kadragon/portfolio-manager/internal/models"
 )
 
 func TestLiveOverseasPriceRaw(t *testing.T) {
@@ -78,7 +80,7 @@ func TestLiveOverseasPriceRaw(t *testing.T) {
 
 	for _, tc := range cases {
 		t.Run(tc.ticker+"@"+tc.excd, func(t *testing.T) {
-			wireEXCD := shortExchangeCode(tc.excd)
+			wireEXCD := models.ShortExchangeCode(tc.excd)
 			trID, err := TrIDForEnv(env, "HHDFS00000300", "HHDFS00000300")
 			if err != nil {
 				t.Fatalf("TrIDForEnv: %v", err)

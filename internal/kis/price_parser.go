@@ -12,7 +12,7 @@ type KisPriceQuote struct {
 	Name     string
 	Price    float64
 	Currency string
-	Exchange string // price-form code ("NASD", "NYSE", "AMEX") or empty for domestic
+	Exchange string // long code ("NASD", "NYSE", "AMEX") or empty for domestic
 }
 
 // ParseKoreaPrice parses a KIS domestic-stock inquire-price response.

@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/kadragon/portfolio-manager/internal/datex"
+	"github.com/kadragon/portfolio-manager/internal/models"
 	"github.com/kadragon/portfolio-manager/internal/services"
 )
 
@@ -13,9 +14,8 @@ import (
 var _ services.PriceClient = (*UnifiedPriceClient)(nil)
 
 // prioritizedExchanges returns canonical exchange codes to try in order, preferring the given one.
-// These are the internal canonical codes (NASD/NYSE/AMEX), which match the order-endpoint form.
-// The price endpoint uses the short form (NAS/NYS/AMS); OverseasPriceClient.FetchCurrentPrice
-// converts them at the wire boundary via priceEndpointEXCD.
+// These are long codes (NASD/NYSE/AMEX); OverseasPriceClient sends the short form
+// its endpoints take.
 func prioritizedExchanges(preferred string) []string {
 	all := []string{"NASD", "NYSE", "AMEX"}
 	if preferred == "" {
@@ -24,9 +24,7 @@ func prioritizedExchanges(preferred string) []string {
 	// Normalize legacy short-form codes (NAS/NYS/AMS) — pre-migration data stored the
 	// price-endpoint's 3-letter form directly in stocks.exchange, which never matches
 	// the canonical set below and silently falls back to NASD-first for every ticker.
-	if mapped, ok := orderExchangeMap[preferred]; ok {
-		preferred = mapped
-	}
+	preferred = models.LongExchangeCode(preferred)
 	for _, e := range all {
 		if e == preferred {
 			result := []string{preferred}
@@ -52,7 +50,7 @@ type UnifiedPriceClient struct {
 }
 
 // GetPrice returns the current quote for ticker. preferredExchange is the
-// canonical/order-form code ("NASD", "NYSE", "AMEX") or empty for domestic/auto.
+// long exchange code ("NASD", "NYSE", "AMEX") or empty for domestic/auto.
 // The underlying price endpoint uses short codes (NAS/NYS/AMS); conversion happens inside
 // OverseasPriceClient.
 func (c *UnifiedPriceClient) GetPrice(ticker string, preferredExchange string) (services.PriceQuote, error) {
@@ -142,8 +140,7 @@ func (c *UnifiedPriceClient) getOverseasPrice(ticker, preferredExchange string) 
 			excdForInfo = exchanges[0]
 		}
 		// search-info endpoint is quotation-family; requires short 3-letter code.
-		orderExcd := shortExchangeCode(excdForInfo)
-		info, infoErr := c.OverseasInfo.FetchBasicInfo(orderExcd, ticker)
+		info, infoErr := c.OverseasInfo.FetchBasicInfo(models.ShortExchangeCode(excdForInfo), ticker)
 		if infoErr == nil {
 			best.Name = info.Name
 		}
@@ -229,20 +226,4 @@ func (c *UnifiedPriceClient) getOverseasHistorical(ticker string, date datex.Dat
 		}
 	}
 	return 0, lastErr
-}
-
-// shortExchangeCode converts canonical 4-letter codes (NASD/NYSE/AMEX) to the 3-letter
-// form (NAS/NYS/AMS) required by KIS quotation endpoints (price, dailyprice, search-info).
-// The order endpoint uses the 4-letter canonical form; these two families use opposite conventions.
-func shortExchangeCode(excd string) string {
-	switch excd {
-	case "NASD":
-		return "NAS"
-	case "NYSE":
-		return "NYS"
-	case "AMEX":
-		return "AMS"
-	default:
-		return excd
-	}
 }

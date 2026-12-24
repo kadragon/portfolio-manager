@@ -146,14 +146,14 @@ func (s *PriceSyncService) SyncOnce(ctx context.Context) SyncResult {
 
 		exc := sql.NullString{}
 		if quote.Exchange != "" {
-			exc = sql.NullString{String: toOrderExchange(quote.Exchange), Valid: true}
+			exc = sql.NullString{String: models.ShortExchangeCode(quote.Exchange), Valid: true}
 		}
 		if _, err := s.stockPrices.Save(ctx, target.ticker, today, price, quote.Currency, quote.Name, exc); err != nil {
 			log.Printf("price sync: save %s: %v", target.ticker, err)
 		}
 
-		// Persist resolved exchange (canonical form) to stock when it differs from the stored value.
-		// canonical is the 4-letter code (NASD/NYSE/AMEX) expected by GetPrice/prioritizedExchanges.
+		// Persist resolved exchange (long form) to stock when it differs from the stored value.
+		// canonical is the long code (NASD/NYSE/AMEX), the form stocks.exchange holds.
 		if target.stock != nil && quote.Exchange != "" {
 			canonical := quote.Exchange
 			if target.stock.Exchange == nil || *target.stock.Exchange != canonical {
@@ -228,7 +228,7 @@ func (s *PriceSyncService) BackfillRange(ctx context.Context, ticker string, sta
 	}
 	exc := sql.NullString{}
 	if quote.Exchange != "" {
-		exc = sql.NullString{String: toOrderExchange(quote.Exchange), Valid: true}
+		exc = sql.NullString{String: models.ShortExchangeCode(quote.Exchange), Valid: true}
 		preferredExchange = quote.Exchange
 	}
 

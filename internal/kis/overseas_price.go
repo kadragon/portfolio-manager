@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/kadragon/portfolio-manager/internal/datex"
+	"github.com/kadragon/portfolio-manager/internal/models"
 )
 
 const overseasDateBufferDays = 7
@@ -16,7 +17,7 @@ type OverseasPriceClient struct {
 }
 
 // FetchCurrentPrice calls HHDFS00000300 (overseas-price inquire) for ticker on excd exchange.
-// excd is the canonical code (e.g. "NASD", "NYSE", "AMEX"); converted to short form via shortExchangeCode.
+// excd is the long code (e.g. "NASD", "NYSE", "AMEX"); the request sends its short form.
 func (c *OverseasPriceClient) FetchCurrentPrice(excd, ticker string) (KisPriceQuote, error) {
 	trID, err := TrIDForEnv(c.Session.Env, "HHDFS00000300", "HHDFS00000300")
 	if err != nil {
@@ -24,7 +25,7 @@ func (c *OverseasPriceClient) FetchCurrentPrice(excd, ticker string) (KisPriceQu
 	}
 	resp, err := c.Session.get("/uapi/overseas-price/v1/quotations/price", trID, map[string]string{
 		"AUTH": "",
-		"EXCD": shortExchangeCode(excd),
+		"EXCD": models.ShortExchangeCode(excd),
 		"SYMB": ticker,
 	}, nil)
 	if err != nil {
@@ -72,7 +73,7 @@ func (c *OverseasPriceClient) fetchDaily(excd, ticker string, lastDate datex.Dat
 	}
 	resp, err := c.Session.get("/uapi/overseas-price/v1/quotations/dailyprice", trID, map[string]string{
 		"AUTH": "",
-		"EXCD": shortExchangeCode(excd),
+		"EXCD": models.ShortExchangeCode(excd),
 		"SYMB": ticker,
 		"GUBN": "0",
 		"BYMD": lastDate.Time.AddDate(0, 0, overseasDateBufferDays).Format("20060102"),

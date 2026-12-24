@@ -14,13 +14,6 @@ import (
 // supportedPeriods is the set of valid change-rate period labels.
 var supportedPeriods = map[string]bool{"1d": true, "1m": true, "6m": true, "1y": true}
 
-// priceToOrder maps long KIS exchange codes to their short form.
-var priceToOrder = map[string]string{
-	"NASD": "NAS",
-	"NYSE": "NYS",
-	"AMEX": "AMS",
-}
-
 // PriceService resolves stock prices from the DB cache only.
 // PriceSyncService owns live API access and keeps the DB up to date.
 type PriceService struct {
@@ -213,13 +206,6 @@ func prevBizDay(t time.Time) time.Time {
 	default:
 		return t
 	}
-}
-
-func toOrderExchange(e string) string {
-	if v, ok := priceToOrder[e]; ok {
-		return v
-	}
-	return e
 }
 
 // GetPriceOnOrBefore returns the most recent cached close at or before date

@@ -14,7 +14,7 @@ type OverseasOrderClient struct {
 }
 
 // PlaceOrder places an overseas order and returns the raw KIS response.
-// exchange must be the KIS order-form code: NASD, NYSE, AMEX. price is the
+// exchange must be the long code: NASD, NYSE, AMEX. price is the
 // limit price: empty places a market order (ORD_DVSN 01, OVRS_ORD_UNPR 0); a
 // non-empty value places a limit order (ORD_DVSN 00, OVRS_ORD_UNPR price).
 func (c *OverseasOrderClient) PlaceOrder(ctx context.Context, ticker, side string, quantity int, exchange string, price string) (map[string]any, error) {

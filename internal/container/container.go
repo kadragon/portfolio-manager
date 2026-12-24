@@ -9,12 +9,14 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/kadragon/portfolio-manager/internal/db"
 	"github.com/kadragon/portfolio-manager/internal/db/sqlc"
 	"github.com/kadragon/portfolio-manager/internal/kis"
+	"github.com/kadragon/portfolio-manager/internal/models"
 	"github.com/kadragon/portfolio-manager/internal/numeric"
 	"github.com/kadragon/portfolio-manager/internal/repositories"
 	"github.com/kadragon/portfolio-manager/internal/services"
@@ -473,16 +475,11 @@ func (k *kisAssetClassifier) Classify(ticker, exchange string) (assetClass, secu
 // empty or unrecognized, signalling the caller to fall back to trying each
 // exchange in turn rather than silently assuming NASDAQ.
 func overseasPriceEXCD(exchange string) (string, bool) {
-	switch strings.ToUpper(strings.TrimSpace(exchange)) {
-	case "NASD", "NAS":
-		return "NAS", true
-	case "NYSE", "NYS":
-		return "NYS", true
-	case "AMEX", "AMS":
-		return "AMS", true
-	default:
+	code := models.ShortExchangeCode(strings.ToUpper(strings.TrimSpace(exchange)))
+	if !slices.Contains(_overseasEXCDFallback, code) {
 		return "", false
 	}
+	return code, true
 }
 
 // buildAssetClassifier builds a KIS-backed asset classifier, or nil if KIS keys

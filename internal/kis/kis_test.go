@@ -1694,24 +1694,6 @@ func TestUnifiedPriceClientGetOverseasPriceFallsBackWhenPreferredExchangeEmpty(t
 	}
 }
 
-func TestShortExchangeCode(t *testing.T) {
-	cases := []struct {
-		in   string
-		want string
-	}{
-		{"NASD", "NAS"},
-		{"NYSE", "NYS"},
-		{"AMEX", "AMS"},
-		{"OTHER", "OTHER"},
-	}
-	for _, tc := range cases {
-		got := shortExchangeCode(tc.in)
-		if got != tc.want {
-			t.Errorf("shortExchangeCode(%q) = %q, want %q", tc.in, got, tc.want)
-		}
-	}
-}
-
 // ---------- unified_order.go ----------
 
 func TestNormalizeOrderExchange(t *testing.T) {

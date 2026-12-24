@@ -57,7 +57,7 @@ type OverseasInfoClient struct {
 }
 
 // FetchBasicInfo calls CTPF1702R (or env-configured tr_id) to look up overseas stock metadata.
-// excd is the order-form exchange code (e.g. "NAS", "NYS", "AMS").
+// excd is the short exchange code (e.g. "NAS", "NYS", "AMS").
 func (c *OverseasInfoClient) FetchBasicInfo(excd, ticker string) (OverseasStockInfo, error) {
 	prdtTypeCd := excdToPrdtTypeCd[excd]
 	if prdtTypeCd == "" {
@@ -127,7 +127,7 @@ func OverseasSecurityGroup(assetClass string) string {
 }
 
 // ClassifyAssetClass looks up an overseas ticker and returns "etf" or "stock".
-// excd is the order-form exchange code (e.g. "NAS"/"NYS"/"AMS").
+// excd is the short exchange code (e.g. "NAS"/"NYS"/"AMS").
 func (c *OverseasInfoClient) ClassifyAssetClass(excd, ticker string) (string, error) {
 	info, err := c.FetchBasicInfo(excd, ticker)
 	if err != nil {
