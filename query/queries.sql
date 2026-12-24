@@ -176,6 +176,13 @@ SELECT * FROM stock_prices ORDER BY ticker, price_date;
 -- name: DeleteStockPriceByTickerAndDate :execrows
 DELETE FROM stock_prices WHERE ticker = ? AND price_date = ?;
 
+-- name: DeleteUnchangedStockPrice :execrows
+-- julianday compares instants: the text of one instant varies by offset and by
+-- whether zero microseconds were written.
+DELETE FROM stock_prices
+WHERE id = sqlc.arg(id)
+  AND julianday(updated_at) = julianday(sqlc.arg(updated_at));
+
 -- name: UpsertStockPrice :one
 INSERT INTO stock_prices (id, ticker, price, currency, name, exchange, price_date, created_at, updated_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)

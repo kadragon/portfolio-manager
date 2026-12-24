@@ -4,11 +4,15 @@ import (
 	"context"
 	"database/sql"
 	"testing"
+	"time"
 
 	"github.com/kadragon/portfolio-manager/internal/datex"
 	"github.com/kadragon/portfolio-manager/internal/db"
+	"github.com/kadragon/portfolio-manager/internal/ktime"
+	"github.com/kadragon/portfolio-manager/internal/models"
 	"github.com/kadragon/portfolio-manager/internal/numeric"
 	"github.com/kadragon/portfolio-manager/internal/repositories"
+	"github.com/kadragon/portfolio-manager/internal/uuidx"
 )
 
 func newStockPriceRepo(t *testing.T) *repositories.StockPriceRepository {
@@ -73,6 +77,57 @@ func TestStockPriceDelete(t *testing.T) {
 	deleted, err = r.Delete(ctx, "005930", d)
 	if err != nil || deleted {
 		t.Fatalf("delete missing: deleted=%v err=%v", deleted, err)
+	}
+}
+
+// Rows from the former Python version may hold updated_at in another text format than
+// this version writes, so an unchanged row must match by instant, not by text.
+func TestStockPriceDeleteUnchanged(t *testing.T) {
+	ctx := context.Background()
+	d, _ := datex.ParseDate("2026-01-15")
+	price, _ := numeric.FromString("85000")
+	tests := []struct {
+		name   string
+		stored string // updated_at as text
+	}{
+		{"KST with microseconds", "2026-04-17 23:45:57.785735+09:00"},
+		{"UTC with microseconds", "2026-03-28 12:39:44.588552+00:00"},
+		{"zero microseconds left out", "2026-03-28 12:39:44+00:00"},
+		{"no offset", "2026-03-28 12:39:44.588552"},
+		{"ISO separator", "2026-03-28T12:39:44.588552+09:00"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sqlDB, q, err := db.OpenMemory()
+			if err != nil {
+				t.Fatalf("open memory: %v", err)
+			}
+			t.Cleanup(func() { _ = sqlDB.Close() })
+			r := repositories.NewStockPriceRepository(q)
+			if _, err := r.Save(ctx, "005930", d, price, "KRW", "삼성전자", sql.NullString{}); err != nil {
+				t.Fatalf("save: %v", err)
+			}
+			if _, err := sqlDB.ExecContext(ctx, "UPDATE stock_prices SET updated_at = ?", tt.stored); err != nil {
+				t.Fatalf("set updated_at: %v", err)
+			}
+			read, err := r.GetByTickerAndDate(ctx, "005930", d)
+			if err != nil || read == nil {
+				t.Fatalf("get: got=%v err=%v", read, err)
+			}
+
+			otherID := *read
+			otherID.ID = uuidx.New()
+			older := *read
+			older.UpdatedAt = ktime.New(read.UpdatedAt.Add(-time.Second))
+			for name, sp := range map[string]models.StockPrice{"id": otherID, "updated_at": older} {
+				if deleted, err := r.DeleteUnchanged(ctx, sp); err != nil || deleted {
+					t.Errorf("different %s: deleted=%v err=%v, want the row kept", name, deleted, err)
+				}
+			}
+			if deleted, err := r.DeleteUnchanged(ctx, *read); err != nil || !deleted {
+				t.Errorf("unchanged row: deleted=%v err=%v, want it deleted", deleted, err)
+			}
+		})
 	}
 }
 

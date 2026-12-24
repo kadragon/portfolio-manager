@@ -114,6 +114,19 @@ func (r *StockPriceRepository) Delete(ctx context.Context, ticker string, priceD
 	return count > 0, nil
 }
 
+// DeleteUnchanged removes the close read as sp only while the stored row still has
+// the same id and updated_at, which every Save renews. It reports whether it did.
+func (r *StockPriceRepository) DeleteUnchanged(ctx context.Context, sp models.StockPrice) (bool, error) {
+	count, err := r.q.DeleteUnchangedStockPrice(ctx, sqlc.DeleteUnchangedStockPriceParams{
+		ID:        sp.ID,
+		UpdatedAt: sp.UpdatedAt,
+	})
+	if err != nil {
+		return false, err
+	}
+	return count > 0, nil
+}
+
 // Save upserts a price entry. If a row already exists for (ticker, date),
 // it updates price/currency/exchange/updated_at and preserves the existing name
 // when the new name is empty (matches Python behaviour).
