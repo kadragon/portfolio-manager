@@ -47,7 +47,7 @@ func assertKISUnconfirmedSubmission(t *testing.T, transportErr error) {
 		t.Fatal(err)
 	}
 	submissions := 0
-	client := &kis.DomesticOrderClient{
+	client := &kis.DomesticOrderClient{Session: &kis.Session{
 		HTTP: &http.Client{Transport: orderRoundTripper(func(r *http.Request) (*http.Response, error) {
 			defer func() { _ = r.Body.Close() }()
 			body, err := io.ReadAll(r.Body)
@@ -60,7 +60,7 @@ func assertKISUnconfirmedSubmission(t *testing.T, transportErr error) {
 		BaseURL: "https://kis.example",
 		Env:     "demo",
 		Manager: kis.NewTokenManager(store, nil, 0),
-	}
+	}}
 	factory := func(*int64, string, string) (services.KISOrderClient, error) { return client, nil }
 
 	record, err := services.NewOrderExecutionService(c.Accounts, c.OrderExecutions, factory, nil).
@@ -135,11 +135,11 @@ func TestOrderExecutionBrokerReplies(t *testing.T) {
 			if err := store.Save("test", time.Now().Add(time.Hour)); err != nil {
 				t.Fatal(err)
 			}
-			manager := kis.NewTokenManager(store, nil, 0)
+			session := &kis.Session{HTTP: client, BaseURL: "https://kis.example", Env: "demo", Manager: kis.NewTokenManager(store, nil, 0)}
 			factory := func(*int64, string, string) (services.KISOrderClient, error) {
 				return &kis.UnifiedOrderClient{
-					Domestic: &kis.DomesticOrderClient{HTTP: client, BaseURL: "https://kis.example", Env: "demo", Manager: manager},
-					Overseas: &kis.OverseasOrderClient{HTTP: client, BaseURL: "https://kis.example", Env: "demo", Manager: manager},
+					Domestic: &kis.DomesticOrderClient{Session: session},
+					Overseas: &kis.OverseasOrderClient{Session: session},
 				}, nil
 			}
 			currency := "KRW"

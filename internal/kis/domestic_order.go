@@ -3,21 +3,14 @@ package kis
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"strings"
 )
 
 // DomesticOrderClient places buy/sell orders on KOSPI/KOSDAQ via KIS.
 type DomesticOrderClient struct {
-	HTTP       *http.Client
-	BaseURL    string
-	AppKey     string
-	AppSecret  string
+	Session    *Session
 	CANO       string // account number (8 digits)
 	AcntPrdtCd string // account product code (2 digits)
-	CustType   string
-	Env        string
-	Manager    *TokenManager
 }
 
 // PlaceOrder places a domestic order and returns the raw KIS response.
@@ -28,12 +21,7 @@ type DomesticOrderClient struct {
 // the daily upper limit — so a buy sized to fit available cash must be a limit
 // order to clear KIS's "주문가능금액 초과" check.
 func (c *DomesticOrderClient) PlaceOrder(ctx context.Context, ticker, side string, quantity int, _ string, price string) (map[string]any, error) {
-	trID, err := TrIDForEnv(c.Env, domesticOrderTrID(side, false), domesticOrderTrID(side, true))
-	if err != nil {
-		return nil, err
-	}
-
-	token, err := c.Manager.GetToken()
+	trID, err := TrIDForEnv(c.Session.Env, domesticOrderTrID(side, false), domesticOrderTrID(side, true))
 	if err != nil {
 		return nil, err
 	}
@@ -53,15 +41,7 @@ func (c *DomesticOrderClient) PlaceOrder(ctx context.Context, ticker, side strin
 		"EXCG_ID_DVSN_CD": "KRX",
 	}
 
-	headers := BuildHeaders(token, c.AppKey, c.AppSecret, trID, c.CustType)
-	headers["content-type"] = "application/json; charset=utf-8"
-
-	body, err := postWithRetry(ctx, c.HTTP, c.BaseURL+"/uapi/domestic-stock/v1/trading/order-cash", payload, headers, c.Manager, c.AppKey, c.AppSecret, trID, c.CustType)
-	if err != nil {
-		return nil, err
-	}
-
-	return decodeOrderResponse(body)
+	return c.Session.post(ctx, "/uapi/domestic-stock/v1/trading/order-cash", trID, payload)
 }
 
 func domesticOrderTrID(side string, demo bool) string {

@@ -38,7 +38,7 @@ service/repository에 접근 — `internal/db`·`internal/db/sqlc` 직접 import
 | `internal/container` | 합성 루트 (composition root). DB 위에 repository/service/KIS 클라이언트 조립 |
 | `internal/models` | 도메인 구조체 |
 | `internal/{uuidx,numeric,datex,ktime}` | Peewee 호환 SQLite 타입 (UUID hex, NUMERIC affinity, KST datetime) |
-| `internal/kis` | KIS API 클라이언트 (auth/token/price/balance/order, 통합 클라이언트) — **주의:** `DomesticOrderClient`/`OverseasOrderClient`는 CANO/AcntPrdtCd를 struct 필드로 굽는다(계좌별로 매번 새 client 필요). `DomesticBalanceClient.FetchAccountSnapshot(cano, acntPrdtCd string)`처럼 메서드 인자로 받지 않으니 재사용하면 다른 계좌 주문이 잘못된 계좌로 나간다 — 계좌마다 `container.BuildKISOrderClient(keyID, cano, acntPrdtCd)`로 새로 만들 것 (`internal/services/order_execution_service.go` 참고) |
+| `internal/kis` | KIS API 클라이언트 (auth/token/price/balance/order, 통합 클라이언트). `Session`(`session.go`)이 키 세트별 인증 요청(토큰·헤더·`EGW00123` 갱신·GET `EGW00201` 백오프·GET `rt_cd` 검사)을 전담하고, 엔드포인트 클라이언트는 경로·TR-ID·파라미터·파싱만 가진다 — **주의:** `DomesticOrderClient`/`OverseasOrderClient`는 CANO/AcntPrdtCd를 struct 필드로 굽는다(계좌별로 매번 새 client 필요). `DomesticBalanceClient.FetchAccountSnapshot(cano, acntPrdtCd string)`처럼 메서드 인자로 받지 않으니 재사용하면 다른 계좌 주문이 잘못된 계좌로 나간다 — 계좌마다 `container.BuildKISOrderClient(keyID, cano, acntPrdtCd)`로 새로 만들 것 (`internal/services/order_execution_service.go` 참고) |
 | `cmd/pm` | CLI — 리소스(`account`/`group`/`stock`/`deposit`/`holding`/`sync`/`classify-stocks`/`dashboard`/`price-sync`)별 서브커맨드, JSON stdout |
 
 ## 데이터 모델

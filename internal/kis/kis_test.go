@@ -36,6 +36,14 @@ func makeClient(t *testing.T, handler http.Handler) (*http.Client, string) {
 	return srv.Client(), srv.URL
 }
 
+func testSession(client *http.Client, baseURL, env string, mgr *TokenManager) *Session {
+	return &Session{
+		HTTP: client, BaseURL: baseURL,
+		AppKey: "k", AppSecret: "s", CustType: "P", Env: env,
+		Manager: mgr,
+	}
+}
+
 func TestIsDomesticTicker(t *testing.T) {
 	cases := []struct {
 		ticker   string
@@ -497,138 +505,6 @@ func TestTokenManagerRefreshToken(t *testing.T) {
 	}
 }
 
-// ---------- base_client.go ----------
-
-func TestGetWithRetryHappy(t *testing.T) {
-	client, baseURL := makeClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, `{"result":"ok"}`)
-	}))
-	mgr := makeManager(t, "test_token")
-	body, err := GetWithRetry(client, baseURL+"/test", nil,
-		BuildHeaders("test_token", "k", "s", "TRID", "P"),
-		mgr, "k", "s", "TRID", "P")
-	if err != nil {
-		t.Fatalf("GetWithRetry: %v", err)
-	}
-	if !strings.Contains(string(body), "ok") {
-		t.Errorf("body = %q, want to contain 'ok'", body)
-	}
-}
-
-func TestGetWithRetryTokenExpiry(t *testing.T) {
-	callCount := 0
-	authCallCount := 0
-	// Single server handles both the resource endpoint and the auth refresh
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path == "/oauth2/tokenP" {
-			authCallCount++
-			fmt.Fprintf(w, `{"access_token":"refreshed","expires_in":86400}`)
-			return
-		}
-		callCount++
-		if callCount == 1 {
-			w.WriteHeader(500)
-			fmt.Fprintf(w, `{"msg_cd":"EGW00123","msg1":"token expired"}`)
-			return
-		}
-		fmt.Fprintf(w, `{"result":"after_retry"}`)
-	}))
-	t.Cleanup(srv.Close)
-
-	store := &MemoryTokenStore{}
-	_ = store.Save("old_token", time.Now().Add(24*time.Hour))
-	auth := &AuthClient{HTTPClient: srv.Client(), BaseURL: srv.URL, AppKey: "k", AppSecret: "s"}
-	mgr := NewTokenManager(store, auth, time.Minute)
-
-	body, err := GetWithRetry(srv.Client(), srv.URL+"/resource", nil,
-		BuildHeaders("old_token", "k", "s", "TRID", "P"),
-		mgr, "k", "s", "TRID", "P")
-	if err != nil {
-		t.Fatalf("GetWithRetry: %v", err)
-	}
-	if !strings.Contains(string(body), "after_retry") {
-		t.Errorf("body = %q, want 'after_retry'", body)
-	}
-	if authCallCount < 1 {
-		t.Errorf("auth called %d times, want ≥1", authCallCount)
-	}
-}
-
-func TestGetWithRetryHTTP400(t *testing.T) {
-	client, baseURL := makeClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusBadRequest)
-		fmt.Fprintf(w, `{"error":"bad"}`)
-	}))
-	mgr := makeManager(t, "tok")
-	_, err := GetWithRetry(client, baseURL+"/test", nil,
-		BuildHeaders("tok", "k", "s", "TRID", "P"),
-		mgr, "k", "s", "TRID", "P")
-	if err == nil {
-		t.Fatal("expected error for HTTP 400")
-	}
-}
-
-func TestGetWithRetryFull(t *testing.T) {
-	client, baseURL := makeClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("X-Custom", "header_val")
-		fmt.Fprintf(w, `{"result":"full"}`)
-	}))
-	mgr := makeManager(t, "tok")
-	body, hdrs, err := GetWithRetryFull(client, baseURL+"/test", nil,
-		BuildHeaders("tok", "k", "s", "TRID", "P"),
-		mgr, "k", "s", "TRID", "P")
-	if err != nil {
-		t.Fatalf("GetWithRetryFull: %v", err)
-	}
-	if !strings.Contains(string(body), "full") {
-		t.Errorf("body = %q, want 'full'", body)
-	}
-	if hdrs.Get("X-Custom") != "header_val" {
-		t.Errorf("X-Custom header = %q, want header_val", hdrs.Get("X-Custom"))
-	}
-}
-
-func TestPostWithRetryHappy(t *testing.T) {
-	var received map[string]any
-	client, baseURL := makeClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if err := json.NewDecoder(r.Body).Decode(&received); err != nil {
-			t.Errorf("decode body: %v", err)
-		}
-		fmt.Fprintf(w, `{"rt_cd":"0"}`)
-	}))
-	mgr := makeManager(t, "tok")
-	payload := map[string]string{"PDNO": "005930"}
-	body, err := postWithRetry(context.Background(), client, baseURL+"/order", payload,
-		BuildHeaders("tok", "k", "s", "TRID", "P"),
-		mgr, "k", "s", "TRID", "P")
-	if err != nil {
-		t.Fatalf("postWithRetry: %v", err)
-	}
-	if !strings.Contains(string(body), "rt_cd") {
-		t.Errorf("body = %q, want 'rt_cd'", body)
-	}
-	if received["PDNO"] != "005930" {
-		t.Errorf("received PDNO = %v, want 005930", received["PDNO"])
-	}
-}
-
-func TestBuildHeaders(t *testing.T) {
-	hdrs := BuildHeaders("mytok", "mykey", "mysecret", "MYTRID", "P")
-	cases := map[string]string{
-		"authorization": "Bearer mytok",
-		"appkey":        "mykey",
-		"appsecret":     "mysecret",
-		"tr_id":         "MYTRID",
-		"custtype":      "P",
-		"content-type":  "application/json",
-	}
-	for k, want := range cases {
-		if got := hdrs[k]; got != want {
-			t.Errorf("headers[%q] = %q, want %q", k, got, want)
-		}
-	}
-}
-
 // ---------- domestic_price.go ----------
 
 func TestDomesticPriceClientFetchCurrentPrice(t *testing.T) {
@@ -636,11 +512,7 @@ func TestDomesticPriceClientFetchCurrentPrice(t *testing.T) {
 		fmt.Fprintf(w, `{"output":{"stck_code":"005930","hts_kor_isnm":"삼성전자","stck_prpr":"74000"}}`)
 	}))
 	mgr := makeManager(t, "test_tok")
-	pc := &DomesticPriceClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s", CustType: "P", Env: "real",
-		Manager: mgr,
-	}
+	pc := &DomesticPriceClient{Session: testSession(client, baseURL, "real", mgr)}
 	q, err := pc.FetchCurrentPrice("J", "005930")
 	if err != nil {
 		t.Fatalf("FetchCurrentPrice: %v", err)
@@ -658,11 +530,7 @@ func TestDomesticPriceClientFetchHistoricalClose(t *testing.T) {
 		fmt.Fprintf(w, `{"output2":[{"stck_bsop_date":"20240101","stck_clpr":"73000"}]}`)
 	}))
 	mgr := makeManager(t, "test_tok")
-	pc := &DomesticPriceClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s", CustType: "P", Env: "real",
-		Manager: mgr,
-	}
+	pc := &DomesticPriceClient{Session: testSession(client, baseURL, "real", mgr)}
 	price, err := pc.FetchHistoricalClose("005930", datex.New(2024, 1, 1))
 	if err != nil {
 		t.Fatalf("FetchHistoricalClose: %v", err)
@@ -729,11 +597,7 @@ func TestDomesticPriceClientFetchHistoricalRange(t *testing.T) {
 		fmt.Fprintf(w, `{"output2":[{"stck_bsop_date":"20240102","stck_clpr":"74500"},{"stck_bsop_date":"20240101","stck_clpr":"74000"}]}`)
 	}))
 	mgr := makeManager(t, "test_tok")
-	pc := &DomesticPriceClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s", CustType: "P", Env: "real",
-		Manager: mgr,
-	}
+	pc := &DomesticPriceClient{Session: testSession(client, baseURL, "real", mgr)}
 	points, err := pc.FetchHistoricalRange("005930", datex.New(2024, 1, 1), datex.New(2024, 1, 2))
 	if err != nil {
 		t.Fatalf("FetchHistoricalRange: %v", err)
@@ -748,11 +612,7 @@ func TestDomesticPriceClientFetchHistoricalRangeReturnsErrorOnRtCdNonZero(t *tes
 		fmt.Fprintf(w, `{"rt_cd":"1","msg_cd":"ERR01","msg1":"invalid ticker"}`)
 	}))
 	mgr := makeManager(t, "test_tok")
-	pc := &DomesticPriceClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s", CustType: "P", Env: "real",
-		Manager: mgr,
-	}
+	pc := &DomesticPriceClient{Session: testSession(client, baseURL, "real", mgr)}
 	_, err := pc.FetchHistoricalRange("BADTICKER", datex.New(2024, 1, 1), datex.New(2024, 1, 2))
 	if err == nil {
 		t.Fatal("FetchHistoricalRange: want error on rt_cd != 0, got nil")
@@ -856,11 +716,7 @@ func TestFetchAccountSnapshotSinglePage(t *testing.T) {
 		}`)
 	}))
 	mgr := makeManager(t, "tok")
-	bc := &DomesticBalanceClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s", CustType: "P", Env: "real",
-		Manager: mgr,
-	}
+	bc := &DomesticBalanceClient{Session: testSession(client, baseURL, "real", mgr)}
 	snap, err := bc.FetchAccountSnapshot("12345678", "01")
 	if err != nil {
 		t.Fatalf("FetchAccountSnapshot: %v", err)
@@ -905,11 +761,7 @@ func TestFetchAccountSnapshotPaginated(t *testing.T) {
 		}`)
 	}))
 	mgr := makeManager(t, "tok")
-	bc := &DomesticBalanceClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s", CustType: "P", Env: "real",
-		Manager: mgr,
-	}
+	bc := &DomesticBalanceClient{Session: testSession(client, baseURL, "real", mgr)}
 	snap, err := bc.FetchAccountSnapshot("12345678", "01")
 	if err != nil {
 		t.Fatalf("FetchAccountSnapshot paginated: %v", err)
@@ -936,11 +788,7 @@ func TestFetchAccountSnapshotStopsWhenHeaderIsFinal(t *testing.T) {
 		}`)
 	}))
 	mgr := makeManager(t, "tok")
-	bc := &DomesticBalanceClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s", CustType: "P", Env: "real",
-		Manager: mgr,
-	}
+	bc := &DomesticBalanceClient{Session: testSession(client, baseURL, "real", mgr)}
 	if _, err := bc.FetchAccountSnapshot("12345678", "01"); err != nil {
 		t.Fatalf("FetchAccountSnapshot: %v", err)
 	}
@@ -986,9 +834,8 @@ func TestDomesticInfoClientFetchBasicInfo(t *testing.T) {
 	}))
 	mgr := makeManager(t, "tok")
 	ic := &DomesticInfoClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s", TrID: "CTPF1002R", CustType: "P",
-		Manager: mgr,
+		Session: testSession(client, baseURL, "real", mgr),
+		TrID:    "CTPF1002R",
 	}
 	info, err := ic.FetchBasicInfo("300", "005930")
 	if err != nil {
@@ -1008,9 +855,8 @@ func TestDomesticInfoClientFetchBasicInfoArrayOutput(t *testing.T) {
 	}))
 	mgr := makeManager(t, "tok")
 	ic := &DomesticInfoClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s", TrID: "CTPF1002R", CustType: "P",
-		Manager: mgr,
+		Session: testSession(client, baseURL, "real", mgr),
+		TrID:    "CTPF1002R",
 	}
 	info, err := ic.FetchBasicInfo("300", "005930")
 	if err != nil {
@@ -1028,9 +874,8 @@ func TestDomesticInfoClientNameFallbacks(t *testing.T) {
 	}))
 	mgr := makeManager(t, "tok")
 	ic := &DomesticInfoClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s", TrID: "CTPF1002R", CustType: "P",
-		Manager: mgr,
+		Session: testSession(client, baseURL, "real", mgr),
+		TrID:    "CTPF1002R",
 	}
 	info, err := ic.FetchBasicInfo("300", "005930")
 	if err != nil {
@@ -1070,9 +915,8 @@ func TestDomesticInfoClientClassifyAssetClass(t *testing.T) {
 	}))
 	mgr := makeManager(t, "tok")
 	ic := &DomesticInfoClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s", TrID: "CTPF1002R", CustType: "P",
-		Manager: mgr,
+		Session: testSession(client, baseURL, "real", mgr),
+		TrID:    "CTPF1002R",
 	}
 	ac, err := ic.ClassifyAssetClass("0052D0")
 	if err != nil {
@@ -1089,9 +933,8 @@ func TestDomesticInfoClientClassifySecurity(t *testing.T) {
 	}))
 	mgr := makeManager(t, "tok")
 	ic := &DomesticInfoClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s", TrID: "CTPF1002R", CustType: "P",
-		Manager: mgr,
+		Session: testSession(client, baseURL, "real", mgr),
+		TrID:    "CTPF1002R",
 	}
 	ac, sg, err := ic.ClassifySecurity("0052D0")
 	if err != nil {
@@ -1158,9 +1001,8 @@ func TestOverseasInfoClientClassifyAssetClass(t *testing.T) {
 	}))
 	mgr := makeManager(t, "tok")
 	ic := &OverseasInfoClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s", TrID: "CTPF1702R", CustType: "P",
-		Manager: mgr,
+		Session: testSession(client, baseURL, "real", mgr),
+		TrID:    "CTPF1702R",
 	}
 	ac, err := ic.ClassifyAssetClass("NAS", "SCHD")
 	if err != nil {
@@ -1202,11 +1044,9 @@ func TestDomesticOrderClientPlaceOrderBuy(t *testing.T) {
 	}))
 	mgr := makeManager(t, "tok")
 	oc := &DomesticOrderClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s",
-		CANO: "12345678", AcntPrdtCd: "01",
-		CustType: "P", Env: "real",
-		Manager: mgr,
+		Session:    testSession(client, baseURL, "real", mgr),
+		CANO:       "12345678",
+		AcntPrdtCd: "01",
 	}
 	result, err := oc.PlaceOrder(context.Background(), "005930", "buy", 5, "", "")
 	if err != nil {
@@ -1236,11 +1076,9 @@ func TestDomesticOrderClientPlaceOrderLimit(t *testing.T) {
 	}))
 	mgr := makeManager(t, "tok")
 	oc := &DomesticOrderClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s",
-		CANO: "12345678", AcntPrdtCd: "01",
-		CustType: "P", Env: "real",
-		Manager: mgr,
+		Session:    testSession(client, baseURL, "real", mgr),
+		CANO:       "12345678",
+		AcntPrdtCd: "01",
 	}
 	if _, err := oc.PlaceOrder(context.Background(), "360750", "buy", 642, "", "27470"); err != nil {
 		t.Fatalf("PlaceOrder limit: %v", err)
@@ -1259,11 +1097,9 @@ func TestDomesticOrderClientPlaceOrderSell(t *testing.T) {
 	}))
 	mgr := makeManager(t, "tok")
 	oc := &DomesticOrderClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s",
-		CANO: "12345678", AcntPrdtCd: "01",
-		CustType: "P", Env: "real",
-		Manager: mgr,
+		Session:    testSession(client, baseURL, "real", mgr),
+		CANO:       "12345678",
+		AcntPrdtCd: "01",
 	}
 	result, err := oc.PlaceOrder(context.Background(), "005930", "sell", 3, "", "")
 	if err != nil {
@@ -1281,11 +1117,9 @@ func TestDomesticOrderClientHTTPError(t *testing.T) {
 	}))
 	mgr := makeManager(t, "tok")
 	oc := &DomesticOrderClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s",
-		CANO: "12345678", AcntPrdtCd: "01",
-		CustType: "P", Env: "real",
-		Manager: mgr,
+		Session:    testSession(client, baseURL, "real", mgr),
+		CANO:       "12345678",
+		AcntPrdtCd: "01",
 	}
 	_, err := oc.PlaceOrder(context.Background(), "005930", "buy", 1, "", "")
 	if err == nil {
@@ -1300,11 +1134,7 @@ func TestOverseasPriceClientFetchCurrentPrice(t *testing.T) {
 		fmt.Fprintf(w, `{"output":{"symbol":"AAPL","name":"Apple Inc.","last":"195.89"}}`)
 	}))
 	mgr := makeManager(t, "tok")
-	pc := &OverseasPriceClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s", CustType: "P", Env: "real",
-		Manager: mgr,
-	}
+	pc := &OverseasPriceClient{Session: testSession(client, baseURL, "real", mgr)}
 	q, err := pc.FetchCurrentPrice("NASD", "AAPL")
 	if err != nil {
 		t.Fatalf("FetchCurrentPrice: %v", err)
@@ -1325,11 +1155,7 @@ func TestOverseasPriceClientFetchHistoricalClose(t *testing.T) {
 		fmt.Fprintf(w, `{"output2":[{"xymd":"20240101","clos":"195.00"}]}`)
 	}))
 	mgr := makeManager(t, "tok")
-	pc := &OverseasPriceClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s", CustType: "P", Env: "real",
-		Manager: mgr,
-	}
+	pc := &OverseasPriceClient{Session: testSession(client, baseURL, "real", mgr)}
 	price, err := pc.FetchHistoricalClose("NASD", "AAPL", datex.New(2024, 1, 1))
 	if err != nil {
 		t.Fatalf("FetchHistoricalClose: %v", err)
@@ -1397,11 +1223,7 @@ func TestOverseasPriceClientFetchHistoricalRangeBuffersBYMDAndFilters(t *testing
 		]}`)
 	}))
 	mgr := makeManager(t, "tok")
-	pc := &OverseasPriceClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s", CustType: "P", Env: "real",
-		Manager: mgr,
-	}
+	pc := &OverseasPriceClient{Session: testSession(client, baseURL, "real", mgr)}
 	start, end := datex.New(2024, 1, 1), datex.New(2024, 1, 2)
 	points, err := pc.FetchHistoricalRange("NASD", "AAPL", start, end)
 	if err != nil {
@@ -1430,11 +1252,7 @@ func TestOverseasPriceClientFetchHistoricalRangeReturnsErrorOnRtCdNonZero(t *tes
 		fmt.Fprintf(w, `{"rt_cd":"1","msg_cd":"ERR01","msg1":"invalid ticker"}`)
 	}))
 	mgr := makeManager(t, "tok")
-	pc := &OverseasPriceClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s", CustType: "P", Env: "real",
-		Manager: mgr,
-	}
+	pc := &OverseasPriceClient{Session: testSession(client, baseURL, "real", mgr)}
 	_, err := pc.FetchHistoricalRange("NASD", "BADTICKER", datex.New(2024, 1, 1), datex.New(2024, 1, 2))
 	if err == nil {
 		t.Fatal("FetchHistoricalRange: want error on rt_cd != 0, got nil")
@@ -1452,11 +1270,7 @@ func TestOverseasPriceClientFetchCurrentPriceUsesShortEXCD(t *testing.T) {
 		fmt.Fprintf(w, `{"output":{"symbol":"AAPL","name":"Apple Inc.","last":"195.89"}}`)
 	}))
 	mgr := makeManager(t, "tok")
-	pc := &OverseasPriceClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s", CustType: "P", Env: "real",
-		Manager: mgr,
-	}
+	pc := &OverseasPriceClient{Session: testSession(client, baseURL, "real", mgr)}
 	_, err := pc.FetchCurrentPrice("NASD", "AAPL")
 	if err != nil {
 		t.Fatalf("FetchCurrentPrice: %v", err)
@@ -1475,11 +1289,7 @@ func TestOverseasPriceClientFetchHistoricalCloseUsesShortEXCD(t *testing.T) {
 		fmt.Fprintf(w, `{"output2":[{"xymd":"20240101","clos":"195.00"}]}`)
 	}))
 	mgr := makeManager(t, "tok")
-	pc := &OverseasPriceClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s", CustType: "P", Env: "real",
-		Manager: mgr,
-	}
+	pc := &OverseasPriceClient{Session: testSession(client, baseURL, "real", mgr)}
 	_, err := pc.FetchHistoricalClose("NASD", "AAPL", datex.New(2024, 1, 1))
 	if err != nil {
 		t.Fatalf("FetchHistoricalClose: %v", err)
@@ -1497,9 +1307,8 @@ func TestOverseasInfoClientFetchBasicInfo(t *testing.T) {
 	}))
 	mgr := makeManager(t, "tok")
 	ic := &OverseasInfoClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s", TrID: "CTPF1702R", CustType: "P",
-		Manager: mgr,
+		Session: testSession(client, baseURL, "real", mgr),
+		TrID:    "CTPF1702R",
 	}
 	info, err := ic.FetchBasicInfo("NAS", "AAPL")
 	if err != nil {
@@ -1519,9 +1328,8 @@ func TestOverseasInfoClientFetchBasicInfoBusinessError(t *testing.T) {
 	}))
 	mgr := makeManager(t, "tok")
 	ic := &OverseasInfoClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s", TrID: "CTPF1702R", CustType: "P",
-		Manager: mgr,
+		Session: testSession(client, baseURL, "real", mgr),
+		TrID:    "CTPF1702R",
 	}
 	_, err := ic.FetchBasicInfo("NAS", "AAPL")
 	if err == nil {
@@ -1536,9 +1344,8 @@ func TestOverseasInfoClientNameFallbacks(t *testing.T) {
 	}))
 	mgr := makeManager(t, "tok")
 	ic := &OverseasInfoClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s", TrID: "CTPF1702R", CustType: "P",
-		Manager: mgr,
+		Session: testSession(client, baseURL, "real", mgr),
+		TrID:    "CTPF1702R",
 	}
 	info, err := ic.FetchBasicInfo("NAS", "AAPL")
 	if err != nil {
@@ -1579,12 +1386,7 @@ func TestOverseasOrderClientPlaceOrderBuy(t *testing.T) {
 		fmt.Fprintf(w, `{"rt_cd":"0"}`)
 	}))
 	mgr := makeManager(t, "tok")
-	oc := &OverseasOrderClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s",
-		CustType: "P", Env: "real",
-		Manager: mgr,
-	}
+	oc := &OverseasOrderClient{Session: testSession(client, baseURL, "real", mgr)}
 	result, err := oc.PlaceOrder(context.Background(), "AAPL", "buy", 2, "NASD", "")
 	if err != nil {
 		t.Fatalf("PlaceOrder buy: %v", err)
@@ -1611,12 +1413,7 @@ func TestOverseasOrderClientPlaceOrderSell(t *testing.T) {
 		fmt.Fprintf(w, `{"rt_cd":"0"}`)
 	}))
 	mgr := makeManager(t, "tok")
-	oc := &OverseasOrderClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s",
-		CustType: "P", Env: "real",
-		Manager: mgr,
-	}
+	oc := &OverseasOrderClient{Session: testSession(client, baseURL, "real", mgr)}
 	result, err := oc.PlaceOrder(context.Background(), "AAPL", "sell", 1, "NYSE", "")
 	if err != nil {
 		t.Fatalf("PlaceOrder sell: %v", err)
@@ -1639,11 +1436,7 @@ func TestUnifiedPriceClientGetPriceDomestic(t *testing.T) {
 		`{"output":{"stck_code":"005930","hts_kor_isnm":"삼성전자","stck_prpr":"74000"}}`,
 	))
 	mgr := makeManager(t, "tok")
-	domestic := &DomesticPriceClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s", CustType: "P", Env: "real",
-		Manager: mgr,
-	}
+	domestic := &DomesticPriceClient{Session: testSession(client, baseURL, "real", mgr)}
 	upc := &UnifiedPriceClient{Domestic: domestic}
 	q, err := upc.GetPrice("005930", "")
 	if err != nil {
@@ -1662,11 +1455,7 @@ func TestUnifiedPriceClientGetPriceOverseas(t *testing.T) {
 		fmt.Fprintf(w, `{"output":{"symbol":"AAPL","name":"Apple Inc.","last":"195.89"}}`)
 	}))
 	mgr := makeManager(t, "tok")
-	overseas := &OverseasPriceClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s", CustType: "P", Env: "real",
-		Manager: mgr,
-	}
+	overseas := &OverseasPriceClient{Session: testSession(client, baseURL, "real", mgr)}
 	upc := &UnifiedPriceClient{Overseas: overseas}
 	q, err := upc.GetPrice("AAPL", "NASD")
 	if err != nil {
@@ -1682,11 +1471,7 @@ func TestUnifiedPriceClientGetHistoricalCloseDomestic(t *testing.T) {
 		fmt.Fprintf(w, `{"output2":[{"stck_bsop_date":"20240101","stck_clpr":"73000"}]}`)
 	}))
 	mgr := makeManager(t, "tok")
-	domestic := &DomesticPriceClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s", CustType: "P", Env: "real",
-		Manager: mgr,
-	}
+	domestic := &DomesticPriceClient{Session: testSession(client, baseURL, "real", mgr)}
 	upc := &UnifiedPriceClient{Domestic: domestic}
 	price, err := upc.GetHistoricalClose("005930", datex.New(2024, 1, 1), "")
 	if err != nil {
@@ -1702,11 +1487,7 @@ func TestUnifiedPriceClientGetHistoricalCloseOverseas(t *testing.T) {
 		fmt.Fprintf(w, `{"output2":[{"xymd":"20240101","clos":"195.00"}]}`)
 	}))
 	mgr := makeManager(t, "tok")
-	overseas := &OverseasPriceClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s", CustType: "P", Env: "real",
-		Manager: mgr,
-	}
+	overseas := &OverseasPriceClient{Session: testSession(client, baseURL, "real", mgr)}
 	upc := &UnifiedPriceClient{Overseas: overseas}
 	price, err := upc.GetHistoricalClose("AAPL", datex.New(2024, 1, 1), "NASD")
 	if err != nil {
@@ -1722,11 +1503,7 @@ func TestUnifiedPriceClientGetHistoricalRangeDomestic(t *testing.T) {
 		fmt.Fprintf(w, `{"output2":[{"stck_bsop_date":"20240102","stck_clpr":"74500"},{"stck_bsop_date":"20240101","stck_clpr":"74000"}]}`)
 	}))
 	mgr := makeManager(t, "tok")
-	domestic := &DomesticPriceClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s", CustType: "P", Env: "real",
-		Manager: mgr,
-	}
+	domestic := &DomesticPriceClient{Session: testSession(client, baseURL, "real", mgr)}
 	upc := &UnifiedPriceClient{Domestic: domestic}
 	points, err := upc.GetHistoricalRange("005930", datex.New(2024, 1, 1), datex.New(2024, 1, 2), "")
 	if err != nil {
@@ -1742,11 +1519,7 @@ func TestUnifiedPriceClientGetHistoricalRangeDomesticPropagatesError(t *testing.
 		fmt.Fprintf(w, `{"rt_cd":"1","msg_cd":"ERR01","msg1":"invalid ticker"}`)
 	}))
 	mgr := makeManager(t, "tok")
-	domestic := &DomesticPriceClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s", CustType: "P", Env: "real",
-		Manager: mgr,
-	}
+	domestic := &DomesticPriceClient{Session: testSession(client, baseURL, "real", mgr)}
 	upc := &UnifiedPriceClient{Domestic: domestic}
 	_, err := upc.GetHistoricalRange("000000", datex.New(2024, 1, 1), datex.New(2024, 1, 2), "")
 	if err == nil {
@@ -1759,11 +1532,7 @@ func TestUnifiedPriceClientGetHistoricalRangeOverseas(t *testing.T) {
 		fmt.Fprintf(w, `{"output2":[{"xymd":"20240102","clos":"195.50"},{"xymd":"20240101","clos":"195.00"}]}`)
 	}))
 	mgr := makeManager(t, "tok")
-	overseas := &OverseasPriceClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s", CustType: "P", Env: "real",
-		Manager: mgr,
-	}
+	overseas := &OverseasPriceClient{Session: testSession(client, baseURL, "real", mgr)}
 	upc := &UnifiedPriceClient{Overseas: overseas}
 	points, err := upc.GetHistoricalRange("AAPL", datex.New(2024, 1, 1), datex.New(2024, 1, 2), "NASD")
 	if err != nil {
@@ -1786,11 +1555,7 @@ func TestUnifiedPriceClientGetHistoricalRangeOverseasFallsThroughOnEmpty(t *test
 		fmt.Fprintf(w, `{"output2":[{"xymd":"20240101","clos":"10.00"}]}`)
 	}))
 	mgr := makeManager(t, "tok")
-	overseas := &OverseasPriceClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s", CustType: "P", Env: "real",
-		Manager: mgr,
-	}
+	overseas := &OverseasPriceClient{Session: testSession(client, baseURL, "real", mgr)}
 	upc := &UnifiedPriceClient{Overseas: overseas}
 	points, err := upc.GetHistoricalRange("SPY", datex.New(2024, 1, 1), datex.New(2024, 1, 1), "NASD")
 	if err != nil {
@@ -1806,11 +1571,7 @@ func TestUnifiedPriceClientGetHistoricalRangeOverseasPropagatesErrorWhenAllExcha
 		fmt.Fprintf(w, `{"rt_cd":"1","msg_cd":"ERR01","msg1":"invalid ticker"}`)
 	}))
 	mgr := makeManager(t, "tok")
-	overseas := &OverseasPriceClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s", CustType: "P", Env: "real",
-		Manager: mgr,
-	}
+	overseas := &OverseasPriceClient{Session: testSession(client, baseURL, "real", mgr)}
 	upc := &UnifiedPriceClient{Overseas: overseas}
 	_, err := upc.GetHistoricalRange("BADTICKER", datex.New(2024, 1, 1), datex.New(2024, 1, 1), "NASD")
 	if err == nil {
@@ -1831,15 +1592,10 @@ func TestUnifiedPriceClientGetDomesticPriceNameEnrichment(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	mgr := makeManager(t, "tok")
-	domestic := &DomesticPriceClient{
-		HTTP: srv.Client(), BaseURL: srv.URL,
-		AppKey: "k", AppSecret: "s", CustType: "P", Env: "real",
-		Manager: mgr,
-	}
+	domestic := &DomesticPriceClient{Session: testSession(srv.Client(), srv.URL, "real", mgr)}
 	info := &DomesticInfoClient{
-		HTTP: srv.Client(), BaseURL: srv.URL,
-		AppKey: "k", AppSecret: "s", TrID: "CTPF1002R", CustType: "P",
-		Manager: mgr,
+		Session: testSession(srv.Client(), srv.URL, "real", mgr),
+		TrID:    "CTPF1002R",
 	}
 	upc := &UnifiedPriceClient{Domestic: domestic, DomesticInfo: info, PrdtTypeCd: "300"}
 	q, err := upc.GetPrice("005930", "")
@@ -1858,11 +1614,7 @@ func TestUnifiedPriceClientGetOverseasPriceNoValidResponse(t *testing.T) {
 		fmt.Fprintf(w, `{"error":"not found"}`)
 	}))
 	mgr := makeManager(t, "tok")
-	overseas := &OverseasPriceClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s", CustType: "P", Env: "real",
-		Manager: mgr,
-	}
+	overseas := &OverseasPriceClient{Session: testSession(client, baseURL, "real", mgr)}
 	upc := &UnifiedPriceClient{Overseas: overseas}
 	q, err := upc.GetPrice("AAPL", "")
 	if err != nil {
@@ -1888,11 +1640,7 @@ func TestUnifiedPriceClientGetOverseasPriceFallsBackWhenPreferredExchangeEmpty(t
 		fmt.Fprintf(w, `{"output":{"symbol":"VYM","name":"Vanguard High Dividend Yield","last":"118.50"}}`)
 	}))
 	mgr := makeManager(t, "tok")
-	overseas := &OverseasPriceClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s", CustType: "P", Env: "real",
-		Manager: mgr,
-	}
+	overseas := &OverseasPriceClient{Session: testSession(client, baseURL, "real", mgr)}
 	upc := &UnifiedPriceClient{Overseas: overseas}
 	q, err := upc.GetPrice("VYM", "NASD")
 	if err != nil {
@@ -1949,11 +1697,9 @@ func TestUnifiedOrderClientPlaceOrderDomestic(t *testing.T) {
 	}))
 	mgr := makeManager(t, "tok")
 	domestic := &DomesticOrderClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s",
-		CANO: "12345678", AcntPrdtCd: "01",
-		CustType: "P", Env: "real",
-		Manager: mgr,
+		Session:    testSession(client, baseURL, "real", mgr),
+		CANO:       "12345678",
+		AcntPrdtCd: "01",
 	}
 	uc := &UnifiedOrderClient{Domestic: domestic}
 	result, err := uc.PlaceOrder(context.Background(), "005930", "buy", 5, "", "")
@@ -1974,12 +1720,7 @@ func TestUnifiedOrderClientPlaceOrderOverseas(t *testing.T) {
 		fmt.Fprintf(w, `{"rt_cd":"0"}`)
 	}))
 	mgr := makeManager(t, "tok")
-	overseas := &OverseasOrderClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s",
-		CustType: "P", Env: "real",
-		Manager: mgr,
-	}
+	overseas := &OverseasOrderClient{Session: testSession(client, baseURL, "real", mgr)}
 	uc := &UnifiedOrderClient{Overseas: overseas}
 	result, err := uc.PlaceOrder(context.Background(), "AAPL", "buy", 2, "NAS", "")
 	if err != nil {
@@ -2078,11 +1819,7 @@ func TestOverseasPriceClientFetchCurrentPriceReturnsErrorOnRtCdNonZero(t *testin
 		fmt.Fprintf(w, `{"rt_cd":"1","msg_cd":"EGW00201","msg1":"초당 거래건수를 초과하였습니다.","output":{}}`)
 	}))
 	mgr := makeManager(t, "tok")
-	pc := &OverseasPriceClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s", CustType: "P", Env: "real",
-		Manager: mgr,
-	}
+	pc := &OverseasPriceClient{Session: testSession(client, baseURL, "real", mgr)}
 	_, err := pc.FetchCurrentPrice("NASD", "QQQ")
 	if err == nil {
 		t.Fatal("expected error for rt_cd=1, got nil")
@@ -2096,11 +1833,7 @@ func TestOverseasPriceClientFetchHistoricalCloseReturnsErrorOnRtCdNonZero(t *tes
 		fmt.Fprintf(w, `{"rt_cd":"1","msg_cd":"EGW00201","msg1":"초당 거래건수를 초과하였습니다.","output2":[]}`)
 	}))
 	mgr := makeManager(t, "tok")
-	pc := &OverseasPriceClient{
-		HTTP: client, BaseURL: baseURL,
-		AppKey: "k", AppSecret: "s", CustType: "P", Env: "real",
-		Manager: mgr,
-	}
+	pc := &OverseasPriceClient{Session: testSession(client, baseURL, "real", mgr)}
 	_, err := pc.FetchHistoricalClose("NASD", "QQQ", datex.New(2024, 1, 1))
 	if err == nil {
 		t.Fatal("expected error for rt_cd=1, got nil")

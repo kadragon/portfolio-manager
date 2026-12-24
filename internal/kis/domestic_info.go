@@ -3,7 +3,6 @@ package kis
 import (
 	"encoding/json"
 	"fmt"
-	"net/http"
 	"strings"
 )
 
@@ -56,37 +55,22 @@ func ClassifyDomesticAssetClass(sctyGrpIDCd, etfDvsnCd string) string {
 
 // DomesticInfoClient fetches stock name and product info via search-stock-info.
 type DomesticInfoClient struct {
-	HTTP      *http.Client
-	BaseURL   string
-	AppKey    string
-	AppSecret string
-	TrID      string
-	CustType  string
-	Manager   *TokenManager
+	Session *Session
+	TrID    string
 }
 
 // FetchBasicInfo calls CTPF1002R (or env-configured tr_id) to look up stock metadata.
 func (c *DomesticInfoClient) FetchBasicInfo(prdtTypeCd, pdno string) (DomesticStockInfo, error) {
-	token, err := c.Manager.GetToken()
-	if err != nil {
-		return DomesticStockInfo{}, err
-	}
-	body, err := GetWithRetry(
-		c.HTTP,
-		c.BaseURL+"/uapi/domestic-stock/v1/quotations/search-stock-info",
-		map[string]string{
-			"PRDT_TYPE_CD": prdtTypeCd,
-			"PDNO":         pdno,
-		},
-		BuildHeaders(token, c.AppKey, c.AppSecret, c.TrID, c.CustType),
-		c.Manager, c.AppKey, c.AppSecret, c.TrID, c.CustType,
-	)
+	resp, err := c.Session.get("/uapi/domestic-stock/v1/quotations/search-stock-info", c.TrID, map[string]string{
+		"PRDT_TYPE_CD": prdtTypeCd,
+		"PDNO":         pdno,
+	}, nil)
 	if err != nil {
 		return DomesticStockInfo{}, err
 	}
 
 	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(body, &raw); err != nil {
+	if err := json.Unmarshal(resp.body, &raw); err != nil {
 		return DomesticStockInfo{}, err
 	}
 	output, err := extractOutputObject(raw)

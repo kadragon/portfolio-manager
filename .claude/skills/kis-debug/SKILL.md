@@ -32,9 +32,9 @@ Source: `internal/kis/overseas_price_live_test.go:24` (skips unless `KIS_LIVE=1`
 ## How the integration is wired
 
 - Composition root: `internal/container/container.go` — `buildKISAuth` (primary key), `buildKISAuthExtra` (key sets 2–9), `buildExchangeRate` (FX).
-- KIS clients: `internal/kis/` — auth, token manager, price (domestic/overseas/unified), balance/sync, error handlers, parsers.
+- KIS clients: `internal/kis/` — `Session` (`session.go`: token, headers, retries, `rt_cd` check), auth, token manager, price (domestic/overseas/unified), balance/sync, error handlers, parsers.
 - Token cache files: `.data/kis_token_{n}.json` (n = key-set id). RFC3339 expiry.
-- Error format raised app-side: `KIS API error {msg_cd}: {msg1}` (`internal/kis/domestic_balance.go:146`).
+- Error format raised app-side: `KIS API error {msg_cd}: {msg1}` (`internal/kis/session.go` `raiseBizError`).
 
 Env/key changes take effect on the very next `pm` invocation — each call boots a fresh container, no restart needed.
 
@@ -42,7 +42,7 @@ Env/key changes take effect on the very next `pm` invocation — each call boots
 
 ### 1. Token / auth errors (HTTP 500, `EGW00123`, "Server disconnected")
 
-`EGW00123` = access token expired. The client already auto-refreshes and retries once (`internal/kis/error_handler.go:11` detects it; `base_client.go:52,81` `GetWithRetry`/`postWithRetry` refresh + retry). So a *single* EGW00123 in logs that then succeeds is normal.
+`EGW00123` = access token expired. The client already auto-refreshes and retries once (`internal/kis/error_handler.go:11` detects it; `Session.withTokenRefresh` in `internal/kis/session.go` refreshes and retries every GET and order POST). So a *single* EGW00123 in logs that then succeeds is normal.
 
 Persistent 500 / "Server disconnected without sending a response":
 - **Most likely rate-limit lockout** from repeated token issuance (1/min). Stop retrying, wait 60s, try once.
@@ -60,7 +60,7 @@ ls -la .data/kis_token_*.json                              # token cache state
 - `demo` / `vps` / `paper` → `https://openapivts.koreainvestment.com:29443` (paper trading)
 - **anything else, including typos and empty → `https://openapi.koreainvestment.com:9443` (PRODUCTION)**
 
-So `KIS_ENV=prod`, `KIS_ENV=production`, `KIS_ENV=relal` all silently route to live production. TR-IDs follow the same split (`internal/kis/base_client.go:25` `TrIDForEnv`: `real`/`prod` → real TR-ID, `demo`/`vps`/`paper` → demo TR-ID), so a real key with a demo TR-ID (or vice-versa) yields auth/permission errors.
+So `KIS_ENV=prod`, `KIS_ENV=production`, `KIS_ENV=relal` all silently route to live production. TR-IDs follow the same split (`internal/kis/session.go` `TrIDForEnv`: `real`/`prod` → real TR-ID, `demo`/`vps`/`paper` → demo TR-ID), so a real key with a demo TR-ID (or vice-versa) yields auth/permission errors.
 
 Check the resolved env matches the intended account class (the app's only KIS-synced account is the ISA, which is a **real** account → `KIS_ENV=real`).
 
@@ -70,9 +70,9 @@ grep -E '^KIS_ENV=' .env
 
 ### 3. Overseas price empty or zero
 
-Overseas quotation endpoints require the **3-letter** exchange code; orders use the 4-letter form — opposite conventions (`internal/kis/unified_price.go:170` `shortExchangeCode`): `NASD→NAS`, `NYSE→NYS`, `AMEX→AMS`. Missing this conversion → endpoint returns empty/zero, not an error.
+Overseas quotation endpoints require the **3-letter** exchange code; orders use the 4-letter form — opposite conventions (`internal/kis/unified_price.go` `shortExchangeCode`): `NASD→NAS`, `NYSE→NYS`, `AMEX→AMS`. Missing this conversion → endpoint returns empty/zero, not an error.
 
-- Confirm the call path runs through `shortExchangeCode` before the wire: `FetchCurrentPrice` (`overseas_price.go:41`), `FetchHistoricalClose` (`overseas_price.go:73`), `FetchBasicInfo` (`unified_price.go:129`).
+- Confirm the call path runs through `shortExchangeCode` before the wire: `FetchCurrentPrice` and `fetchDaily` (historical close/range) in `overseas_price.go`, `FetchBasicInfo` via `getOverseasPrice` in `unified_price.go`.
 - Symbol routing: ticker ≤4 chars → domestic client, else overseas (`unified_price.go:38`). A 6-digit domestic-looking ticker that is actually a US listing will be misrouted — the repo treats tickers **<6 digits** as overseas-listed (per the rebalancing rule). Mismatch here causes empty prices.
 - A new exchange code not in the `NASD/NYSE/AMEX` switch passes through unchanged → likely empty. Add the mapping if a new venue appears.
 
@@ -85,7 +85,7 @@ KIS_LIVE=1 go test ./internal/kis/ -run TestLiveOverseasPriceRaw -v   # confirms
 Account number mismatch on the balance endpoint. `KIS_CANO` (8-digit) + `KIS_ACNT_PRDT_CD` (2-digit product code) must match the actual KIS account. A full account string splits as `CANO(8) + PRDT(2)`:
 - `6409798201` → `KIS_CANO=64097982`, `KIS_ACNT_PRDT_CD=01`
 
-Common causes: pasting the full 10-digit string into `KIS_CANO`, swapping CANO/PRDT, or syncing a non-KIS account. **Only the ISA is a KIS account** — other accounts must not be synced. Sync uses `FetchAccountSnapshot` with TR-ID `TTTC8434R` (real) / `VTTC8434R` (demo) (`internal/kis/domestic_balance.go:26`).
+Common causes: pasting the full 10-digit string into `KIS_CANO`, swapping CANO/PRDT, or syncing a non-KIS account. **Only the ISA is a KIS account** — other accounts must not be synced. Sync uses `FetchAccountSnapshot` with TR-ID `TTTC8434R` (real) / `VTTC8434R` (demo) (`internal/kis/domestic_balance.go` `balanceTrIDForEnv`).
 
 ```bash
 grep -E '^KIS_(CANO|ACNT_PRDT_CD)=' .env   # CANO must be 8 digits, PRDT 2 digits

@@ -2,8 +2,6 @@ package kis
 
 import (
 	"encoding/json"
-	"fmt"
-	"net/http"
 	"strings"
 
 	"github.com/kadragon/portfolio-manager/internal/datex"
@@ -13,106 +11,65 @@ const domesticDateBufferDays = 7
 
 // DomesticPriceClient fetches current and historical prices for KOSPI/KOSDAQ stocks.
 type DomesticPriceClient struct {
-	HTTP      *http.Client
-	BaseURL   string
-	AppKey    string
-	AppSecret string
-	CustType  string
-	Env       string
-	Manager   *TokenManager
+	Session *Session
 }
 
 // FetchCurrentPrice calls FHKST01010100 (inquire-price) for a domestic ticker.
 // fidCondMrktDivCode is typically "J" for KOSPI/KOSDAQ.
 func (c *DomesticPriceClient) FetchCurrentPrice(fidCondMrktDivCode, ticker string) (KisPriceQuote, error) {
-	trID, err := TrIDForEnv(c.Env, "FHKST01010100", "FHKST01010100")
+	trID, err := TrIDForEnv(c.Session.Env, "FHKST01010100", "FHKST01010100")
 	if err != nil {
 		return KisPriceQuote{}, err
 	}
-	token, err := c.Manager.GetToken()
+	resp, err := c.Session.get("/uapi/domestic-stock/v1/quotations/inquire-price", trID, map[string]string{
+		"FID_COND_MRKT_DIV_CODE": fidCondMrktDivCode,
+		"FID_INPUT_ISCD":         ticker,
+	}, nil)
 	if err != nil {
 		return KisPriceQuote{}, err
 	}
-	body, err := GetWithRetry(
-		c.HTTP,
-		c.BaseURL+"/uapi/domestic-stock/v1/quotations/inquire-price",
-		map[string]string{
-			"FID_COND_MRKT_DIV_CODE": fidCondMrktDivCode,
-			"FID_INPUT_ISCD":         ticker,
-		},
-		BuildHeaders(token, c.AppKey, c.AppSecret, trID, c.CustType),
-		c.Manager, c.AppKey, c.AppSecret, trID, c.CustType,
-	)
-	if err != nil {
-		return KisPriceQuote{}, err
-	}
-	return ParseKoreaPrice(body, ticker), nil
+	return ParseKoreaPrice(resp.body, ticker), nil
 }
 
 // FetchHistoricalClose calls FHKST03010100 (inquire-daily-itemchartprice) for a past date.
 func (c *DomesticPriceClient) FetchHistoricalClose(ticker string, targetDate datex.Date) (float64, error) {
-	trID, err := TrIDForEnv(c.Env, "FHKST03010100", "FHKST03010100")
+	target := targetDate.Time.Format("20060102")
+	body, err := c.fetchDaily(ticker, targetDate.Time.AddDate(0, 0, -domesticDateBufferDays).Format("20060102"), target)
 	if err != nil {
 		return 0, err
 	}
-	token, err := c.Manager.GetToken()
-	if err != nil {
-		return 0, err
-	}
-	startDate := targetDate.Time.AddDate(0, 0, -domesticDateBufferDays)
-	body, err := GetWithRetry(
-		c.HTTP,
-		c.BaseURL+"/uapi/domestic-stock/v1/quotations/inquire-daily-itemchartprice",
-		map[string]string{
-			"FID_COND_MRKT_DIV_CODE": "J",
-			"FID_INPUT_ISCD":         ticker,
-			"FID_INPUT_DATE_1":       startDate.Format("20060102"),
-			"FID_INPUT_DATE_2":       targetDate.Time.Format("20060102"),
-			"FID_PERIOD_DIV_CODE":    "D",
-			"FID_ORG_ADJ_PRC":        "1",
-		},
-		BuildHeaders(token, c.AppKey, c.AppSecret, trID, c.CustType),
-		nil, c.AppKey, c.AppSecret, trID, c.CustType,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return parseDomesticHistorical(body, targetDate.Time.Format("20060102")), nil
+	return parseDomesticHistorical(body, target), nil
 }
 
 // FetchHistoricalRange calls FHKST03010100 for [startDate, endDate] and returns every
 // daily close KIS reports in that window. KIS caps this endpoint at ~100 rows per call,
 // so callers backfilling a long span should chunk into multiple calls.
 func (c *DomesticPriceClient) FetchHistoricalRange(ticker string, startDate, endDate datex.Date) ([]HistoricalPoint, error) {
-	trID, err := TrIDForEnv(c.Env, "FHKST03010100", "FHKST03010100")
+	body, err := c.fetchDaily(ticker, startDate.Time.Format("20060102"), endDate.Time.Format("20060102"))
 	if err != nil {
 		return nil, err
-	}
-	token, err := c.Manager.GetToken()
-	if err != nil {
-		return nil, err
-	}
-	body, err := GetWithRetry(
-		c.HTTP,
-		c.BaseURL+"/uapi/domestic-stock/v1/quotations/inquire-daily-itemchartprice",
-		map[string]string{
-			"FID_COND_MRKT_DIV_CODE": "J",
-			"FID_INPUT_ISCD":         ticker,
-			"FID_INPUT_DATE_1":       startDate.Time.Format("20060102"),
-			"FID_INPUT_DATE_2":       endDate.Time.Format("20060102"),
-			"FID_PERIOD_DIV_CODE":    "D",
-			"FID_ORG_ADJ_PRC":        "1",
-		},
-		BuildHeaders(token, c.AppKey, c.AppSecret, trID, c.CustType),
-		nil, c.AppKey, c.AppSecret, trID, c.CustType,
-	)
-	if err != nil {
-		return nil, err
-	}
-	if rtCd, msgCd, msg1 := ParseKISStatus(body); rtCd != "" && rtCd != "0" {
-		return nil, fmt.Errorf("KIS domestic dailyprice [%s] rt_cd=%s %s: %s", ticker, rtCd, msgCd, msg1)
 	}
 	return parseDomesticHistoricalRange(body), nil
+}
+
+// fetchDaily returns the raw daily chart for ticker over [start, end], both YYYYMMDD.
+func (c *DomesticPriceClient) fetchDaily(ticker, start, end string) ([]byte, error) {
+	trID, err := TrIDForEnv(c.Session.Env, "FHKST03010100", "FHKST03010100")
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.Session.get("/uapi/domestic-stock/v1/quotations/inquire-daily-itemchartprice", trID, map[string]string{
+		"FID_COND_MRKT_DIV_CODE": "J",
+		"FID_INPUT_ISCD":         ticker,
+		"FID_INPUT_DATE_1":       start,
+		"FID_INPUT_DATE_2":       end,
+		"FID_PERIOD_DIV_CODE":    "D",
+		"FID_ORG_ADJ_PRC":        "1",
+	}, nil)
+	if err != nil {
+		return nil, err
+	}
+	return resp.body, nil
 }
 
 func parseDomesticHistoricalRange(data []byte) []HistoricalPoint {

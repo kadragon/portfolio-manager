@@ -42,7 +42,7 @@ type Container struct {
 	EximClient          *services.EximClient // nil if EXIM not configured
 	OrderExecutions     *repositories.OrderExecutionRepository
 
-	kisAuthByKeyID map[int64]*kisAuth // keyed by kis_api_key_id; used by BuildKISOrderClient
+	kisAuthByKeyID map[int64]*kis.Session // keyed by kis_api_key_id; used by BuildKISOrderClient
 }
 
 // New opens the database at path (empty = default location) and builds the
@@ -124,7 +124,7 @@ func newWithQueries(sqlDB *sql.DB, q *sqlc.Queries, setupKIS bool) *Container {
 	var tossClient *toss.Client
 	var accountSync *services.KisAccountSyncService
 	accountSyncByKeyID := map[int64]*services.KisAccountSyncService{}
-	kisAuthByKeyID := map[int64]*kisAuth{}
+	kisAuthByKeyID := map[int64]*kis.Session{}
 	var tossAccountSync *services.KisAccountSyncService
 	var assetClassifier services.AssetClassifier
 	kisCano := ""
@@ -141,7 +141,7 @@ func newWithQueries(sqlDB *sql.DB, q *sqlc.Queries, setupKIS bool) *Container {
 		if kisAuth != nil {
 			kisAuthByKeyID[1] = kisAuth
 		}
-		if balanceClient := buildBalanceClient(kisAuth); balanceClient != nil {
+		if balanceClient := buildBalanceClient(kisAuth, kisCano); balanceClient != nil {
 			accountSync = services.NewKisAccountSyncService(accounts, holdings, stocks, groups, balanceClient, ".data/kis_sync.log")
 			accountSync.SetClassifier(assetClassifier)
 			accountSyncByKeyID[1] = accountSync
@@ -214,26 +214,14 @@ func (c *Container) BuildKISOrderClient(keyID *int64, cano, acntPrdtCd string) (
 	}
 	return &kis.UnifiedOrderClient{
 		Domestic: &kis.DomesticOrderClient{
-			HTTP:       auth.httpClient,
-			BaseURL:    auth.baseURL,
-			AppKey:     auth.appKey,
-			AppSecret:  auth.appSecret,
+			Session:    auth,
 			CANO:       cano,
 			AcntPrdtCd: acntPrdtCd,
-			CustType:   auth.custType,
-			Env:        auth.env,
-			Manager:    auth.tokenManager,
 		},
 		Overseas: &kis.OverseasOrderClient{
-			HTTP:       auth.httpClient,
-			BaseURL:    auth.baseURL,
-			AppKey:     auth.appKey,
-			AppSecret:  auth.appSecret,
+			Session:    auth,
 			CANO:       cano,
 			AcntPrdtCd: acntPrdtCd,
-			CustType:   auth.custType,
-			Env:        auth.env,
-			Manager:    auth.tokenManager,
 		},
 	}, nil
 }
@@ -248,19 +236,13 @@ func (c *Container) BuildKISBuyableClient(keyID *int64) (*kis.DomesticBuyableCli
 		return nil, fmt.Errorf("KIS is not configured (missing KIS_APP_KEY/KIS_APP_SECRET)")
 	}
 	return &kis.DomesticBuyableClient{
-		HTTP:      auth.httpClient,
-		BaseURL:   auth.baseURL,
-		AppKey:    auth.appKey,
-		AppSecret: auth.appSecret,
-		CustType:  auth.custType,
-		Env:       auth.env,
-		Manager:   auth.tokenManager,
+		Session: auth,
 	}, nil
 }
 
 // resolveKisAuth mirrors resolveSyncService's fallback-to-key-1 behaviour for
-// the per-key kisAuth bundles used by order clients.
-func resolveKisAuth(byKeyID map[int64]*kisAuth, keyID *int64) *kisAuth {
+// the per-key KIS sessions used by order clients.
+func resolveKisAuth(byKeyID map[int64]*kis.Session, keyID *int64) *kis.Session {
 	if keyID != nil {
 		if a, ok := byKeyID[*keyID]; ok {
 			return a
@@ -302,18 +284,6 @@ func resolveSyncService(
 	return defaultSync
 }
 
-type kisAuth struct {
-	appKey       string
-	appSecret    string
-	env          string
-	custType     string
-	baseURL      string
-	cano         string
-	acntPrdtCd   string
-	httpClient   *http.Client
-	tokenManager *kis.TokenManager
-}
-
 // KISEnvironment returns the normalized trading environment after configuration loading.
 func KISEnvironment() string {
 	env := strings.ToLower(strings.TrimSpace(os.Getenv("KIS_ENV")))
@@ -327,7 +297,9 @@ func KISEnvironment() string {
 	return env
 }
 
-func buildKISAuth() *kisAuth {
+// buildKISAuth builds the KIS session for the primary API key set, or nil if its
+// keys are absent. Every client built from it shares one token manager.
+func buildKISAuth() *kis.Session {
 	appKey := strings.TrimSpace(os.Getenv("KIS_APP_KEY"))
 	appSecret := strings.TrimSpace(os.Getenv("KIS_APP_SECRET"))
 	if appKey == "" || appSecret == "" {
@@ -345,7 +317,6 @@ func buildKISAuth() *kisAuth {
 		baseURL = "https://openapivts.koreainvestment.com:29443"
 	}
 
-	cano, acntPrdtCd := loadKISAccount()
 	httpClient := &http.Client{Timeout: 30 * time.Second}
 	authClient := &kis.AuthClient{
 		HTTPClient: httpClient,
@@ -356,21 +327,19 @@ func buildKISAuth() *kisAuth {
 	store := kis.NewFileTokenStore(".data/kis_token_1.json")
 	manager := kis.NewTokenManager(store, authClient, time.Minute)
 
-	return &kisAuth{
-		appKey:       appKey,
-		appSecret:    appSecret,
-		env:          env,
-		custType:     custType,
-		baseURL:      baseURL,
-		cano:         cano,
-		acntPrdtCd:   acntPrdtCd,
-		httpClient:   httpClient,
-		tokenManager: manager,
+	return &kis.Session{
+		HTTP:      httpClient,
+		BaseURL:   baseURL,
+		AppKey:    appKey,
+		AppSecret: appSecret,
+		CustType:  custType,
+		Env:       env,
+		Manager:   manager,
 	}
 }
 
 // buildKISClient returns a UnifiedPriceClient, or nil if KIS keys are absent.
-func buildKISClient(auth *kisAuth) services.PriceClient {
+func buildKISClient(auth *kis.Session) services.PriceClient {
 	if auth == nil {
 		return nil
 	}
@@ -390,45 +359,23 @@ func buildKISClient(auth *kisAuth) services.PriceClient {
 
 	unified := &kis.UnifiedPriceClient{
 		Domestic: &kis.DomesticPriceClient{
-			HTTP:      auth.httpClient,
-			BaseURL:   auth.baseURL,
-			AppKey:    auth.appKey,
-			AppSecret: auth.appSecret,
-			CustType:  auth.custType,
-			Env:       auth.env,
-			Manager:   auth.tokenManager,
+			Session: auth,
 		},
 		Overseas: &kis.OverseasPriceClient{
-			HTTP:      auth.httpClient,
-			BaseURL:   auth.baseURL,
-			AppKey:    auth.appKey,
-			AppSecret: auth.appSecret,
-			CustType:  auth.custType,
-			Env:       auth.env,
-			Manager:   auth.tokenManager,
+			Session: auth,
 		},
 		DomesticInfo: &kis.DomesticInfoClient{
-			HTTP:      auth.httpClient,
-			BaseURL:   auth.baseURL,
-			AppKey:    auth.appKey,
-			AppSecret: auth.appSecret,
-			TrID:      domesticInfoTrID,
-			CustType:  auth.custType,
-			Manager:   auth.tokenManager,
+			Session: auth,
+			TrID:    domesticInfoTrID,
 		},
 		OverseasInfo: &kis.OverseasInfoClient{
-			HTTP:      auth.httpClient,
-			BaseURL:   auth.baseURL,
-			AppKey:    auth.appKey,
-			AppSecret: auth.appSecret,
-			TrID:      overseasInfoTrID,
-			CustType:  auth.custType,
-			Manager:   auth.tokenManager,
+			Session: auth,
+			TrID:    overseasInfoTrID,
 		},
 		PrdtTypeCd: prdtTypeCd,
 	}
 
-	log.Printf("KIS price client initialized (env=%q)", auth.env) //nolint:gosec // env is operator-controlled, not user input
+	log.Printf("KIS price client initialized (env=%q)", auth.Env) //nolint:gosec // env is operator-controlled, not user input
 	return unified
 }
 
@@ -540,7 +487,7 @@ func overseasPriceEXCD(exchange string) (string, bool) {
 
 // buildAssetClassifier builds a KIS-backed asset classifier, or nil if KIS keys
 // are absent (a nil classifier disables classification downstream).
-func buildAssetClassifier(auth *kisAuth) services.AssetClassifier {
+func buildAssetClassifier(auth *kis.Session) services.AssetClassifier {
 	if auth == nil {
 		return nil
 	}
@@ -554,54 +501,38 @@ func buildAssetClassifier(auth *kisAuth) services.AssetClassifier {
 	}
 	return &kisAssetClassifier{
 		domestic: &kis.DomesticInfoClient{
-			HTTP:      auth.httpClient,
-			BaseURL:   auth.baseURL,
-			AppKey:    auth.appKey,
-			AppSecret: auth.appSecret,
-			TrID:      domesticInfoTrID,
-			CustType:  auth.custType,
-			Manager:   auth.tokenManager,
+			Session: auth,
+			TrID:    domesticInfoTrID,
 		},
 		overseas: &kis.OverseasInfoClient{
-			HTTP:      auth.httpClient,
-			BaseURL:   auth.baseURL,
-			AppKey:    auth.appKey,
-			AppSecret: auth.appSecret,
-			TrID:      overseasInfoTrID,
-			CustType:  auth.custType,
-			Manager:   auth.tokenManager,
+			Session: auth,
+			TrID:    overseasInfoTrID,
 		},
 	}
 }
 
 // buildBalanceClient returns a DomesticBalanceClient for the primary key, or nil if
-// keys/account are absent. Requires auth.cano so the rebalance adapter has a fallback CANO.
-func buildBalanceClient(auth *kisAuth) services.BalanceClient {
-	if auth == nil || auth.cano == "" {
+// keys/account are absent. Requires cano so the rebalance adapter has a fallback CANO.
+func buildBalanceClient(auth *kis.Session, cano string) services.BalanceClient {
+	if auth == nil || cano == "" {
 		return nil
 	}
-	log.Printf("KIS balance client initialized (env=%q)", auth.env) //nolint:gosec // env is operator-controlled, not user input
+	log.Printf("KIS balance client initialized (env=%q)", auth.Env) //nolint:gosec // env is operator-controlled, not user input
 	return buildBalanceClientFromAuth(auth)
 }
 
 // buildBalanceClientFromAuth builds a DomesticBalanceClient for an extra key set.
 // CANO is always passed per-call; no global account required.
-func buildBalanceClientFromAuth(auth *kisAuth) services.BalanceClient {
+func buildBalanceClientFromAuth(auth *kis.Session) services.BalanceClient {
 	return &kis.DomesticBalanceClient{
-		HTTP:      auth.httpClient,
-		BaseURL:   auth.baseURL,
-		AppKey:    auth.appKey,
-		AppSecret: auth.appSecret,
-		CustType:  auth.custType,
-		Env:       auth.env,
-		Manager:   auth.tokenManager,
+		Session: auth,
 	}
 }
 
-// buildKISAuthExtra builds a kisAuth for an extra API key set (id >= 2).
+// buildKISAuthExtra builds a KIS session for an extra API key set (id >= 2).
 // Reads KIS_APP_KEY_{id} / KIS_APP_SECRET_{id}; inherits env/custType/baseURL/httpClient
 // from the primary auth so all key sets share the same KIS environment.
-func buildKISAuthExtra(id int, base *kisAuth) *kisAuth {
+func buildKISAuthExtra(id int, base *kis.Session) *kis.Session {
 	suffix := fmt.Sprintf("_%d", id)
 	appKey := strings.TrimSpace(os.Getenv("KIS_APP_KEY" + suffix))
 	appSecret := strings.TrimSpace(os.Getenv("KIS_APP_SECRET" + suffix))
@@ -609,22 +540,22 @@ func buildKISAuthExtra(id int, base *kisAuth) *kisAuth {
 		return nil
 	}
 	authClient := &kis.AuthClient{
-		HTTPClient: base.httpClient,
-		BaseURL:    base.baseURL,
+		HTTPClient: base.HTTP,
+		BaseURL:    base.BaseURL,
 		AppKey:     appKey,
 		AppSecret:  appSecret,
 	}
 	store := kis.NewFileTokenStore(fmt.Sprintf(".data/kis_token_%d.json", id))
 	manager := kis.NewTokenManager(store, authClient, time.Minute)
-	log.Printf("KIS balance client %d initialized (env=%q)", id, base.env) //nolint:gosec
-	return &kisAuth{
-		appKey:       appKey,
-		appSecret:    appSecret,
-		env:          base.env,
-		custType:     base.custType,
-		baseURL:      base.baseURL,
-		httpClient:   base.httpClient,
-		tokenManager: manager,
+	log.Printf("KIS balance client %d initialized (env=%q)", id, base.Env) //nolint:gosec
+	return &kis.Session{
+		HTTP:      base.HTTP,
+		BaseURL:   base.BaseURL,
+		AppKey:    appKey,
+		AppSecret: appSecret,
+		CustType:  base.CustType,
+		Env:       base.Env,
+		Manager:   manager,
 	}
 }
 

@@ -1,23 +1,13 @@
 package kis
 
 import (
-	"encoding/json"
-	"fmt"
-	"net/http"
-
 	"github.com/shopspring/decimal"
 )
 
 // DomesticBuyableClient queries KIS 주식 매수가능조회 (available buying power)
 // via the inquire-psbl-order endpoint.
 type DomesticBuyableClient struct {
-	HTTP      *http.Client
-	BaseURL   string
-	AppKey    string
-	AppSecret string
-	CustType  string
-	Env       string
-	Manager   *TokenManager
+	Session *Session
 }
 
 // BuyableAmount is the parsed 매수가능조회 response. Amounts are in KRW.
@@ -36,7 +26,7 @@ type BuyableAmount struct {
 // only; passing a ticker + unit price fills in the max-buy quantity fields.
 // Defaults: ordDvsn "01" (시장가), ordUnpr "0".
 func (c *DomesticBuyableClient) FetchBuyable(cano, acntPrdtCd, pdno, ordUnpr, ordDvsn string) (BuyableAmount, error) {
-	trID, err := TrIDForEnv(c.Env, "TTTC8908R", "VTTC8908R")
+	trID, err := TrIDForEnv(c.Session.Env, "TTTC8908R", "VTTC8908R")
 	if err != nil {
 		return BuyableAmount{}, err
 	}
@@ -47,10 +37,6 @@ func (c *DomesticBuyableClient) FetchBuyable(cano, acntPrdtCd, pdno, ordUnpr, or
 		ordUnpr = "0"
 	}
 
-	token, err := c.Manager.GetToken()
-	if err != nil {
-		return BuyableAmount{}, err
-	}
 	params := map[string]string{
 		"CANO":                 cano,
 		"ACNT_PRDT_CD":         acntPrdtCd,
@@ -60,27 +46,12 @@ func (c *DomesticBuyableClient) FetchBuyable(cano, acntPrdtCd, pdno, ordUnpr, or
 		"CMA_EVLU_AMT_ICLD_YN": "N",
 		"OVRS_ICLD_YN":         "N",
 	}
-	headers := BuildHeaders(token, c.AppKey, c.AppSecret, trID, c.CustType)
-
-	body, err := GetWithRetry(
-		c.HTTP,
-		c.BaseURL+"/uapi/domestic-stock/v1/trading/inquire-psbl-order",
-		params, headers,
-		c.Manager, c.AppKey, c.AppSecret, trID, c.CustType,
-	)
+	resp, err := c.Session.get("/uapi/domestic-stock/v1/trading/inquire-psbl-order", trID, params, nil)
 	if err != nil {
 		return BuyableAmount{}, err
 	}
 
-	var data map[string]any
-	if err := json.Unmarshal(body, &data); err != nil {
-		return BuyableAmount{}, fmt.Errorf("kis buyable: json unmarshal: %w", err)
-	}
-	if err := raiseBizError(data); err != nil {
-		return BuyableAmount{}, err
-	}
-
-	out := firstMap(toSliceOfMaps(data["output"]))
+	out := firstMap(toSliceOfMaps(resp.data["output"]))
 	return BuyableAmount{
 		OrderableCash:       parseDecimal(strVal(out, "ord_psbl_cash")),
 		OrderableSubstitute: parseDecimal(strVal(out, "ord_psbl_sbst")),

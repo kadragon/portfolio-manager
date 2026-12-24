@@ -58,7 +58,7 @@ func TestLiveOverseasPriceRaw(t *testing.T) {
 	if env == "demo" || env == "vps" || env == "paper" {
 		baseURL = "https://openapivts.koreainvestment.com:29443"
 	}
-	pc := &OverseasPriceClient{
+	session := &Session{
 		HTTP:      http.DefaultClient,
 		BaseURL:   baseURL,
 		AppKey:    appKey,
@@ -89,19 +89,15 @@ func TestLiveOverseasPriceRaw(t *testing.T) {
 			}
 
 			// Raw GET — same path as FetchCurrentPrice but returns body before parsing.
-			body, status, err := doGet(
-				pc.HTTP,
-				pc.BaseURL+"/uapi/overseas-price/v1/quotations/price",
-				map[string]string{
-					"AUTH": "",
-					"EXCD": wireEXCD,
-					"SYMB": tc.ticker,
-				},
-				BuildHeaders(token, appKey, appSecret, trID, custType),
-			)
+			resp, err := session.getRateLimited("/uapi/overseas-price/v1/quotations/price", trID, token, map[string]string{
+				"AUTH": "",
+				"EXCD": wireEXCD,
+				"SYMB": tc.ticker,
+			}, nil)
 			if err != nil {
 				t.Fatalf("HTTP error: %v", err)
 			}
+			body, status := resp.body, resp.status
 
 			// Pretty-print top-level fields for triage.
 			var top map[string]json.RawMessage

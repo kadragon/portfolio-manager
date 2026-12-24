@@ -20,15 +20,9 @@ func TestOverseasOrderClient_PlaceOrder_SendsAccountNumber(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	client := &OverseasOrderClient{
-		HTTP:       srv.Client(),
-		BaseURL:    srv.URL,
-		AppKey:     "k",
-		AppSecret:  "s",
+		Session:    testSession(srv.Client(), srv.URL, "demo", makeManager(t, "token")),
 		CANO:       "12345678",
 		AcntPrdtCd: "01",
-		CustType:   "P",
-		Env:        "demo",
-		Manager:    makeManager(t, "token"),
 	}
 
 	if _, err := client.PlaceOrder(context.Background(), "AAPL", "buy", 1, "NASD", ""); err != nil {
@@ -54,15 +48,9 @@ func TestOverseasOrderClient_PlaceOrder_Market(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	client := &OverseasOrderClient{
-		HTTP:       srv.Client(),
-		BaseURL:    srv.URL,
-		AppKey:     "k",
-		AppSecret:  "s",
+		Session:    testSession(srv.Client(), srv.URL, "demo", makeManager(t, "token")),
 		CANO:       "12345678",
 		AcntPrdtCd: "01",
-		CustType:   "P",
-		Env:        "demo",
-		Manager:    makeManager(t, "token"),
 	}
 
 	if _, err := client.PlaceOrder(context.Background(), "AAPL", "buy", 1, "NASD", ""); err != nil {
@@ -88,15 +76,9 @@ func TestOverseasOrderClient_PlaceOrder_Limit(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	client := &OverseasOrderClient{
-		HTTP:       srv.Client(),
-		BaseURL:    srv.URL,
-		AppKey:     "k",
-		AppSecret:  "s",
+		Session:    testSession(srv.Client(), srv.URL, "demo", makeManager(t, "token")),
 		CANO:       "12345678",
 		AcntPrdtCd: "01",
-		CustType:   "P",
-		Env:        "demo",
-		Manager:    makeManager(t, "token"),
 	}
 
 	if _, err := client.PlaceOrder(context.Background(), "AAPL", "buy", 3, "NASD", "195.89"); err != nil {
