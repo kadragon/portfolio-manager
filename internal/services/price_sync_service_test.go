@@ -25,6 +25,7 @@ type trackingClient struct {
 	histKeys          []string // "TICKER@YYYY-MM-DD", one per GetHistoricalClose call
 	rangeCalls        []string
 	quotesByTicker    map[string]services.PriceQuote
+	quoteErrTickers   map[string]bool // tickers whose GetPrice always fails
 	histPriceByTicker map[string]float64
 	// histEmptyDates marks ISO dates with no close (a market holiday), so a
 	// GetHistoricalClose for one returns 0 the way KIS does.
@@ -91,6 +92,9 @@ func (c *trackingClient) GetPrice(ticker, _ string) (services.PriceQuote, error)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.priceCalls = append(c.priceCalls, ticker)
+	if c.quoteErrTickers[ticker] {
+		return services.PriceQuote{}, errors.New("simulated quote failure")
+	}
 	if q, ok := c.quotesByTicker[ticker]; ok {
 		return q, nil
 	}
@@ -1015,6 +1019,76 @@ func TestPriceSyncServiceReportsNoUnpricedDatesOnCleanRun(t *testing.T) {
 
 	if got := svc.SyncOnce(ctx).UnpricedBenchmarkDates; got != 0 {
 		t.Errorf("UnpricedBenchmarkDates = %d on a clean run, want 0", got)
+	}
+}
+
+// A benchmark whose quote never arrives has its deposit dates skipped with it, so
+// the uncached ones still have to be reported.
+func TestPriceSyncServiceCountsDepositDatesWhenQuoteFails(t *testing.T) {
+	const ticker = "226490" // timing-matched, so it replays every deposit
+	tests := []struct {
+		name   string
+		client *trackingClient
+	}{
+		{"quote error", &trackingClient{quoteErrTickers: map[string]bool{ticker: true}}},
+		{"zero quote", &trackingClient{quotesByTicker: map[string]services.PriceQuote{
+			ticker: {Symbol: ticker, Currency: "KRW"},
+		}}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			priceRepo, stockRepo, _, depositRepo := newSyncRepos(t)
+			ctx := context.Background()
+			mustCreateDeposit(t, ctx, depositRepo, datex.New(2025, time.July, 8))
+			mustCreateDeposit(t, ctx, depositRepo, datex.New(2025, time.August, 12))
+			svc := services.NewPriceSyncService(tt.client, priceRepo, stockRepo, depositRepo)
+
+			if got := svc.SyncOnce(ctx).UnpricedBenchmarkDates; got != 2 {
+				t.Errorf("UnpricedBenchmarkDates = %d, want 2", got)
+			}
+		})
+	}
+}
+
+// Losing the quote costs nothing for a date whose close is already on record.
+func TestPriceSyncServiceSkipsConfirmedDepositDatesWhenQuoteFails(t *testing.T) {
+	const ticker = "226490"
+	priceRepo, stockRepo, _, depositRepo := newSyncRepos(t)
+	ctx := context.Background()
+
+	mustCreateDeposit(t, ctx, depositRepo, datex.New(2025, time.July, 8))
+	client := &trackingClient{}
+	svc := services.NewPriceSyncService(client, priceRepo, stockRepo, depositRepo)
+	if got := svc.SyncOnce(ctx).UnpricedBenchmarkDates; got != 0 {
+		t.Fatalf("UnpricedBenchmarkDates = %d on the priming run, want 0", got)
+	}
+
+	mustCreateDeposit(t, ctx, depositRepo, datex.New(2025, time.August, 12))
+	client.quoteErrTickers = map[string]bool{ticker: true}
+	if got := svc.SyncOnce(ctx).UnpricedBenchmarkDates; got != 1 {
+		t.Errorf("UnpricedBenchmarkDates = %d, want 1 (only the uncached date)", got)
+	}
+}
+
+// An ordinary stock has no deposit dates to price, so its failed quote is not a
+// benchmark gap.
+func TestPriceSyncServiceIgnoresFailedStockQuoteInUnpricedCount(t *testing.T) {
+	priceRepo, stockRepo, groupRepo, depositRepo := newSyncRepos(t)
+	ctx := context.Background()
+
+	g, err := groupRepo.Create(ctx, "test", 0)
+	if err != nil {
+		t.Fatalf("create group: %v", err)
+	}
+	if _, err := stockRepo.Create(ctx, "AAPL", g.ID); err != nil {
+		t.Fatalf("create stock: %v", err)
+	}
+	mustCreateDeposit(t, ctx, depositRepo, datex.New(2025, time.July, 8))
+	client := &trackingClient{quoteErrTickers: map[string]bool{"AAPL": true}}
+	svc := services.NewPriceSyncService(client, priceRepo, stockRepo, depositRepo)
+
+	if got := svc.SyncOnce(ctx).UnpricedBenchmarkDates; got != 0 {
+		t.Errorf("UnpricedBenchmarkDates = %d, want 0", got)
 	}
 }
 
