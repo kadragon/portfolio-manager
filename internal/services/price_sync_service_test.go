@@ -563,13 +563,15 @@ func TestPriceSyncServiceWalksBackOverHolidayCluster(t *testing.T) {
 	}
 }
 
-// A holiday deposit date never gets a row of its own, so without a coverage check
-// every later sync would re-request it. Historical closes are fetch-once.
-func TestPriceSyncServiceDoesNotRefetchResolvedHolidayDepositDate(t *testing.T) {
+// A holiday deposit date never gets a row of its own, and only asking tells it
+// from a session whose close is still missing. So each sync asks for that one date
+// again, and the walk-back then stops at the cached close without a call.
+func TestPriceSyncServiceAsksForHolidayDepositDateOncePerSync(t *testing.T) {
 	priceRepo, stockRepo, _, depositRepo := newSyncRepos(t)
 	ctx := context.Background()
 
 	holiday := datex.New(2025, time.January, 1)
+	prior := datex.New(2024, time.December, 31)
 	mustCreateDeposit(t, ctx, depositRepo, holiday)
 
 	client := &trackingClient{
@@ -579,15 +581,74 @@ func TestPriceSyncServiceDoesNotRefetchResolvedHolidayDepositDate(t *testing.T) 
 		histEmptyDates: map[string]bool{holiday.ISO(): true},
 	}
 	svc := services.NewPriceSyncService(client, priceRepo, stockRepo, depositRepo)
-	svc.SyncOnce(ctx)
-	first := client.histKeyCount(holiday)
-	if first == 0 {
-		t.Fatalf("first sync never tried the holiday date; test is inconclusive")
+	for pass := 1; pass <= 2; pass++ {
+		if got := svc.SyncOnce(ctx).UnpricedBenchmarkDates; got != 0 {
+			t.Errorf("sync %d: UnpricedBenchmarkDates = %d, want 0", pass, got)
+		}
+		if got := client.histKeyCount(holiday); got != pass {
+			t.Errorf("sync %d: %d calls so far for the holiday, want %d", pass, got, pass)
+		}
+		if got := client.histKeyCount(prior); got != 1 {
+			t.Errorf("sync %d: %d calls so far for %s, want 1", pass, got, prior.ISO())
+		}
+		for i := 2; i <= 14; i++ {
+			d := datex.FromTime(holiday.Time.AddDate(0, 0, -i))
+			if got := client.histKeyCount(d); got != 0 {
+				t.Errorf("sync %d: %d calls for %s, want 0", pass, got, d.ISO())
+			}
+		}
 	}
+}
 
-	svc.SyncOnce(ctx)
-	if got := client.histKeyCount(holiday); got != first {
-		t.Errorf("second sync re-fetched the holiday date (%d → %d calls), want none", first, got)
+// An older close inside the lookback window must not hide a session that was never
+// fetched (#235): price-sync runs on demand, so such gaps are ordinary.
+func TestPriceSyncServiceFetchesDepositCloseDespiteOlderCachedClose(t *testing.T) {
+	sqlDB, repo, stocks, _, deposits := newSyncReposWithDB(t)
+	ctx := context.Background()
+	deposit := datex.New(2025, time.July, 9)
+	older := datex.New(2025, time.July, 8)
+	mustCreateDeposit(t, ctx, deposits, deposit)
+	tickers := []string{"SPY", "226490"}
+	for _, ticker := range tickers {
+		seedQuote(t, sqlDB, repo, ticker, older)
+	}
+	confirmHistoricalRows(t, sqlDB)
+
+	client := &trackingClient{}
+	services.NewPriceSyncService(client, repo, stocks, deposits).SyncOnce(ctx)
+
+	for _, ticker := range tickers {
+		wantPrice(t, repo, ticker, deposit, 50)
+		wantPrice(t, repo, ticker, older, quotePrice)
+	}
+}
+
+// The same gap on the batched path: the dates stay in the range request instead of
+// being dropped as covered.
+func TestDepositPrefetchIgnoresOlderCachedCloses(t *testing.T) {
+	sqlDB, repo, stocks, _, deposits := newSyncReposWithDB(t)
+	ctx := context.Background()
+	for _, d := range clusteredDepositDates() {
+		mustCreateDeposit(t, ctx, deposits, d)
+		for _, ticker := range timingMatchedTickers {
+			seedQuote(t, sqlDB, repo, ticker, services.PrevBizDayForTest(d))
+		}
+	}
+	confirmHistoricalRows(t, sqlDB)
+
+	client := newClusteredDepositClient()
+	services.NewPriceSyncService(client, repo, stocks, deposits).SyncOnce(ctx)
+
+	for _, ticker := range timingMatchedTickers {
+		if got := client.rangeCallCount(ticker); got != 2 {
+			t.Errorf("%s: %d range calls, want 2 (one per window)", ticker, got)
+		}
+		for _, d := range clusteredDepositDates() {
+			if got := client.histKeyCountFor(ticker, d); got != 0 {
+				t.Errorf("%s: %d single-date calls for %s, want 0", ticker, got, d.ISO())
+			}
+			wantPrice(t, repo, ticker, d, 50)
+		}
 	}
 }
 
@@ -1025,7 +1086,7 @@ func TestPriceSyncServiceBatchesClusteredDepositDates(t *testing.T) {
 
 // The batched span reaches back benchmarkDepositLookback before the first missing
 // date, so a deposit that landed in a market closure has the preceding sessions in
-// the same response and needs no walk-back calls of its own.
+// the same response: the date itself is asked once, and the walk-back needs no call.
 func TestPriceSyncServiceBatchCoversHolidayDepositDate(t *testing.T) {
 	priceRepo, stockRepo, _, depositRepo := newSyncRepos(t)
 	ctx := context.Background()
@@ -1035,6 +1096,7 @@ func TestPriceSyncServiceBatchCoversHolidayDepositDate(t *testing.T) {
 		mustCreateDeposit(t, ctx, depositRepo, d)
 	}
 	holiday := datex.New(2024, time.February, 15)
+	prior := datex.New(2024, time.February, 14)
 
 	client := newClusteredDepositClient()
 	client.histEmptyDates = map[string]bool{holiday.ISO(): true}
@@ -1042,8 +1104,11 @@ func TestPriceSyncServiceBatchCoversHolidayDepositDate(t *testing.T) {
 	svc.SyncOnce(ctx)
 
 	for _, ticker := range timingMatchedTickers {
-		if got := client.histKeyCountFor(ticker, holiday); got != 0 {
-			t.Errorf("GetHistoricalClose for %s on holiday %s called %d times, want 0", ticker, holiday.ISO(), got)
+		if got := client.histKeyCountFor(ticker, holiday); got != 1 {
+			t.Errorf("GetHistoricalClose for %s on holiday %s called %d times, want 1", ticker, holiday.ISO(), got)
+		}
+		if got := client.histKeyCountFor(ticker, prior); got != 0 {
+			t.Errorf("GetHistoricalClose for %s on %s called %d times, want 0 (batched)", ticker, prior.ISO(), got)
 		}
 		sp, err := priceRepo.GetOnOrBeforeDate(ctx, ticker, holiday)
 		if err != nil {
@@ -1056,7 +1121,7 @@ func TestPriceSyncServiceBatchCoversHolidayDepositDate(t *testing.T) {
 }
 
 // A second pass over unchanged data must not re-request the ranges: every deposit
-// date is already covered, so no window has two missing dates left to batch.
+// date has its own close on record, so no window has two missing dates left to batch.
 func TestPriceSyncServiceDoesNotRefetchBatchedDepositRanges(t *testing.T) {
 	priceRepo, stockRepo, _, depositRepo := newSyncRepos(t)
 	ctx := context.Background()
