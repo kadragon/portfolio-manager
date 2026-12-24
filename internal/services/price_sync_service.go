@@ -186,6 +186,10 @@ func (s *PriceSyncService) SyncOnce(ctx context.Context) (SyncResult, error) {
 		}
 	}
 
+	// A cancellation during the last target's calls passes no further loop check.
+	if ctx.Err() != nil {
+		return result, fmt.Errorf("interrupted: %w", ctx.Err())
+	}
 	return result, nil
 }
 

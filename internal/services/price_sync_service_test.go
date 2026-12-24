@@ -1047,26 +1047,39 @@ func TestPriceSyncServiceReturnsErrorWhenListingFails(t *testing.T) {
 	}
 }
 
-// An interrupted pass left tickers unrefreshed, so it is not a complete run either.
+// An interrupted pass left tickers unrefreshed, so it is not a complete run either,
+// even when the interruption hits the last ticker and no further loop check runs.
 func TestPriceSyncServiceReturnsErrorWhenInterrupted(t *testing.T) {
-	priceRepo, stockRepo, _, depositRepo := newSyncRepos(t)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	svc := services.NewPriceSyncService(cancelingClient{&trackingClient{}, cancel}, priceRepo, stockRepo, depositRepo)
+	tickers := []string{"SPY", "QQQ", "226490", "360750", "368590"} // sync order without stocks
+	for _, cancelAt := range []string{tickers[0], tickers[len(tickers)-1]} {
+		t.Run(cancelAt, func(t *testing.T) {
+			priceRepo, stockRepo, _, depositRepo := newSyncRepos(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			client := &trackingClient{quoteErrTickers: map[string]bool{cancelAt: true}}
+			svc := services.NewPriceSyncService(cancelingClient{client, cancelAt, cancel}, priceRepo, stockRepo, depositRepo)
 
-	if _, err := svc.SyncOnce(ctx); !errors.Is(err, context.Canceled) {
-		t.Errorf("SyncOnce error = %v, want context.Canceled", err)
+			if _, err := svc.SyncOnce(ctx); !errors.Is(err, context.Canceled) {
+				t.Errorf("SyncOnce error = %v, want context.Canceled", err)
+			}
+			if got := client.priceCalls[len(client.priceCalls)-1]; got != cancelAt {
+				t.Errorf("last quote = %s, want %s", got, cancelAt)
+			}
+		})
 	}
 }
 
-// cancelingClient ends the caller's context during the first quote.
+// cancelingClient ends the caller's context during the quote for cancelAt.
 type cancelingClient struct {
 	*trackingClient
-	cancel context.CancelFunc
+	cancelAt string
+	cancel   context.CancelFunc
 }
 
 func (c cancelingClient) GetPrice(ticker, exchange string) (services.PriceQuote, error) {
-	c.cancel()
+	if ticker == c.cancelAt {
+		c.cancel()
+	}
 	return c.trackingClient.GetPrice(ticker, exchange)
 }
 
