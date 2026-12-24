@@ -70,24 +70,28 @@ func TestIsProvisionalQuote(t *testing.T) {
 	later := at(28, 12, 0)
 
 	cases := []struct {
-		name    string
-		date    datex.Date
-		updated time.Time
-		now     time.Time
-		want    bool
+		name     string
+		currency string
+		date     datex.Date
+		updated  time.Time
+		now      time.Time
+		want     bool
 	}{
-		{"quote saved the same day", wed, at(16, 13, 52), later, true},
-		{"same day in a legacy UTC timestamp", wed, at(16, 13, 52).UTC(), later, true},
-		{"UTC date still the price date, KST morning after", wed, at(17, 8, 30).UTC(), later, false},
-		{"next day while the US session is open", wed, at(17, 1, 0), later, true},
-		{"next morning after the US close", wed, at(17, 9, 0), later, false},
-		{"weeks later", wed, at(27, 9, 0), later, false},
-		{"today's own row", wed, at(16, 13, 52), at(16, 15, 0), false},
-		{"weekend row has no session to fetch", sat, at(19, 13, 52), later, false},
+		{"quote saved the same day", "USD", wed, at(16, 13, 52), later, true},
+		{"same day in a legacy UTC timestamp", "USD", wed, at(16, 13, 52).UTC(), later, true},
+		{"UTC date still the price date, KST morning after", "USD", wed, at(17, 8, 30).UTC(), later, false},
+		{"next day while the US session is open", "USD", wed, at(17, 1, 0), later, true},
+		{"next morning after the US close", "USD", wed, at(17, 9, 0), later, false},
+		{"weeks later", "USD", wed, at(27, 9, 0), later, false},
+		{"today's own row", "USD", wed, at(16, 13, 52), at(16, 15, 0), false},
+		{"weekend row has no session to fetch", "USD", sat, at(19, 13, 52), later, false},
+		{"KRW quote saved the same day", "KRW", wed, at(16, 13, 52), later, true},
+		{"KRW close fetched after midnight", "KRW", wed, at(17, 1, 0), later, false},
+		{"unknown currency after midnight", "", wed, at(17, 1, 0), later, true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			sp := &models.StockPrice{PriceDate: tc.date, UpdatedAt: ktime.New(tc.updated)}
+			sp := &models.StockPrice{Currency: tc.currency, PriceDate: tc.date, UpdatedAt: ktime.New(tc.updated)}
 			if got := services.IsProvisionalQuoteForTest(sp, tc.now); got != tc.want {
 				t.Errorf("isProvisionalQuote = %v, want %v", got, tc.want)
 			}

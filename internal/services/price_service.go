@@ -64,19 +64,23 @@ func (s *PriceService) loadCached(ctx context.Context, ticker string, date datex
 	return nil
 }
 
-// getOnOrBefore returns the most recent stored price at or before the given date,
+// getOnOrBefore returns the most recent stored close at or before the given date,
 // or nil. Unlike loadCached it never jumps forward to the latest price, so a
 // non-business target date resolves to the nearest prior trading day rather than
-// today's value — correct for historical change-rate lookups.
+// today's value — correct for historical change-rate lookups. A quote that no real
+// close replaced is passed over as if it were absent (see isProvisionalQuote).
 func (s *PriceService) getOnOrBefore(ctx context.Context, ticker string, date datex.Date) *models.StockPrice {
 	if s.stockPrices == nil {
 		return nil
 	}
-	sp, _ := s.stockPrices.GetOnOrBeforeDate(ctx, ticker, date)
-	if sp != nil && sp.Price.IsPositive() {
-		return sp
+	now := s.todayProvider()
+	for {
+		sp, _ := s.stockPrices.GetOnOrBeforeDate(ctx, ticker, date)
+		if sp == nil || standsAsClose(sp, now) {
+			return sp
+		}
+		date = datex.FromTime(sp.PriceDate.AddDate(0, 0, -1))
 	}
-	return nil
 }
 
 // GetStockChangeRates returns rate-of-change (%) for each period from DB.
@@ -134,7 +138,8 @@ func (s *PriceService) GetStockChangeRates(ctx context.Context, ticker string, p
 }
 
 // GetStockChangeSince returns rate-of-change (%) from the nearest cached close
-// at or before startDate to the current cached price.
+// at or before startDate to the current cached price, or nil when that close is
+// too old to stand for startDate.
 func (s *PriceService) GetStockChangeSince(ctx context.Context, ticker string, startDate datex.Date) *numeric.Decimal {
 	if s.stockPrices == nil || startDate.Time.IsZero() {
 		return nil
@@ -144,7 +149,7 @@ func (s *PriceService) GetStockChangeSince(ctx context.Context, ticker string, s
 		return nil
 	}
 	start := s.getOnOrBefore(ctx, ticker, startDate)
-	if start == nil || !start.Price.IsPositive() {
+	if start == nil || staleBenchmarkPrice(start.PriceDate, startDate) {
 		return nil
 	}
 	rate := numeric.Wrap(

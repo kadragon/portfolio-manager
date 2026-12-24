@@ -34,7 +34,8 @@ const benchmarkDepositLookback = 14 * 24 * time.Hour
 
 // sessionsClosedHour is the KST hour by which every session dated the day before
 // has closed. The US one is last: 16:00 New York is 05:00 or 06:00 KST the next
-// day, plus an hour for the closing auction to be published.
+// day, plus an hour for the closing auction to be published. Korean sessions end
+// before midnight KST, so a KRW price needs no such margin.
 const sessionsClosedHour = 7
 
 // isProvisionalQuote reports whether sp is a price for a past date that was saved
@@ -51,14 +52,18 @@ func isProvisionalQuote(sp *models.StockPrice, now time.Time) bool {
 	if wd := sp.PriceDate.Weekday(); wd == time.Saturday || wd == time.Sunday {
 		return false
 	}
+	closedHour := sessionsClosedHour
+	if sp.Currency == "KRW" {
+		closedHour = 0
+	}
 	y, m, d := sp.PriceDate.Date()
-	return sp.UpdatedAt.Before(time.Date(y, m, d+1, sessionsClosedHour, 0, 0, 0, ktime.KST))
+	return sp.UpdatedAt.Before(time.Date(y, m, d+1, closedHour, 0, 0, 0, ktime.KST))
 }
 
 // standsAsClose reports whether a cached row can be used as a historical close
 // without asking the market again.
-func standsAsClose(sp *models.StockPrice) bool {
-	return sp != nil && sp.Price.IsPositive() && !isProvisionalQuote(sp, ktime.NowKST())
+func standsAsClose(sp *models.StockPrice, now time.Time) bool {
+	return sp != nil && sp.Price.IsPositive() && !isProvisionalQuote(sp, now)
 }
 
 // PriceSyncService fetches prices for all stocks and saves them to DB, one
@@ -411,7 +416,7 @@ func (s *PriceSyncService) prefetchBenchmarkDepositRanges(
 // that was never fetched, so a holiday costs one call on every sync.
 func (s *PriceSyncService) hasConfirmedClose(ctx context.Context, ticker string, date datex.Date) bool {
 	cached, _ := s.stockPrices.GetByTickerAndDate(ctx, ticker, date)
-	return standsAsClose(cached)
+	return standsAsClose(cached, ktime.NowKST())
 }
 
 // syncHistoricalDates returns the fixed 1y/6m/1m/1d checkpoints synced for every

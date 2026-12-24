@@ -168,7 +168,9 @@ flatter the benchmark. Four distinct causes, so read the DB before picking a rem
    portfolio-sync skill's `price-sync` (it covers both benchmark sets).
 3. **A deposit predates the proxy's earliest cached close.**
 4. **A deposit falls in a hole in the cached history** — the nearest earlier close is more than
-   31 days before the deposit date, so it is rejected rather than used as a stand-in price.
+   31 days before the deposit date, so it is rejected rather than used as a stand-in price. A quote
+   saved while that day's session was open does not count as a close, even though
+   `pm price list` shows a row for the date.
 
 For 3 and 4, `price-backfill` that ticker over the deposit range. Price history is sparse
 checkpoints (1y/6m/1m/1d plus today), not a daily series, so multi-year holes are normal on a DB
