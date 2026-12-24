@@ -42,21 +42,18 @@ const sessionsClosedHour = 7
 // before that date's session was certainly closed: a same-day quote from SyncOnce,
 // or a US daily bar fetched after KST midnight while New York was still trading.
 // Such a row must not stand as the date's close; fetching the real one moves
-// updated_at past the cutoff, so a confirmed close is not fetched again. Today's
-// own row is the current quote and a weekend has no close to fetch, so neither
-// counts.
+// updated_at past the cutoff, so a confirmed close is not fetched again. A weekend
+// row holds Friday's price, so it is judged by when Friday's session closed. Today's
+// own row is the current quote and does not count.
 func isProvisionalQuote(sp *models.StockPrice, now time.Time) bool {
 	if sp.PriceDate.ISO() >= datex.FromTime(now).ISO() {
-		return false
-	}
-	if wd := sp.PriceDate.Weekday(); wd == time.Saturday || wd == time.Sunday {
 		return false
 	}
 	closedHour := sessionsClosedHour
 	if sp.Currency == "KRW" {
 		closedHour = 0
 	}
-	y, m, d := sp.PriceDate.Date()
+	y, m, d := prevBizDay(sp.PriceDate.Time).Date()
 	return sp.UpdatedAt.Before(time.Date(y, m, d+1, closedHour, 0, 0, 0, ktime.KST))
 }
 

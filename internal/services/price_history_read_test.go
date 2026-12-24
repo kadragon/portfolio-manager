@@ -9,6 +9,7 @@ import (
 	"github.com/kadragon/portfolio-manager/internal/container"
 	"github.com/kadragon/portfolio-manager/internal/datex"
 	"github.com/kadragon/portfolio-manager/internal/db"
+	"github.com/kadragon/portfolio-manager/internal/ktime"
 	"github.com/kadragon/portfolio-manager/internal/numeric"
 	"github.com/kadragon/portfolio-manager/internal/repositories"
 	"github.com/kadragon/portfolio-manager/internal/services"
@@ -124,5 +125,40 @@ func TestChangeRateOmitsPeriodWhenCloseIsTooOld(t *testing.T) {
 				t.Errorf("%s present = %v, want %v", tc.period, got, tc.want)
 			}
 		})
+	}
+}
+
+// A price-sync at 01:00 KST on a Saturday saves Friday's still-moving US price under
+// Saturday's date. Once Friday's close is stored, that close prices a weekend deposit
+// and a period whose target is a Monday holiday (#247).
+func TestWeekendIntradayQuoteDoesNotStandAsClose(t *testing.T) {
+	ctx := context.Background()
+	sqlDB, repo, _, _, _ := newSyncReposWithDB(t)
+	friday := datex.New(2026, time.February, 13)
+	saturday := datex.New(2026, time.February, 14)
+	today := datex.New(2026, time.February, 17) // the 1d target, Monday 02-16, is Presidents' Day
+	save := func(d datex.Date, price int64, savedAt time.Time) {
+		t.Helper()
+		if _, err := repo.Save(ctx, "SPY", d, numeric.FromInt(price), "USD", "", sql.NullString{}); err != nil {
+			t.Fatalf("save %s: %v", d.ISO(), err)
+		}
+		if _, err := sqlDB.ExecContext(ctx, "UPDATE stock_prices SET updated_at = ? WHERE price_date = ?",
+			ktime.New(savedAt), d); err != nil {
+			t.Fatalf("backdate %s: %v", d.ISO(), err)
+		}
+	}
+	save(friday, 80, today.Add(9*time.Hour))
+	save(saturday, 50, saturday.Add(time.Hour))
+	save(today, 100, today.Add(9*time.Hour))
+
+	svc := services.NewPriceService(repo).WithTodayProvider(func() time.Time { return today.Add(10 * time.Hour) })
+	if rate := svc.GetStockChangeSince(ctx, "SPY", saturday); rate == nil || rate.StringFixed(1) != "25.0" {
+		t.Errorf("change since the Saturday deposit = %v, want 25.0 from Friday's close", rate)
+	}
+	if price, date := svc.GetPriceOnOrBefore(ctx, "SPY", saturday); price == nil || date.ISO() != friday.ISO() {
+		t.Errorf("deposit priced on %s, want Friday %s", date.ISO(), friday.ISO())
+	}
+	if rate, ok := svc.GetStockChangeRates(ctx, "SPY", []string{"1d"})["1d"]; !ok || rate.StringFixed(1) != "25.0" {
+		t.Errorf("1d = %v (present %v), want 25.0 from Friday's close", rate, ok)
 	}
 }
