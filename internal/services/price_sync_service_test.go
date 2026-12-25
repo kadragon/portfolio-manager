@@ -12,6 +12,7 @@ import (
 
 	"github.com/kadragon/portfolio-manager/internal/datex"
 	"github.com/kadragon/portfolio-manager/internal/db"
+	"github.com/kadragon/portfolio-manager/internal/ktime"
 	"github.com/kadragon/portfolio-manager/internal/numeric"
 	"github.com/kadragon/portfolio-manager/internal/repositories"
 	"github.com/kadragon/portfolio-manager/internal/services"
@@ -209,7 +210,7 @@ func TestPriceSyncServiceSavesCurrentPrice(t *testing.T) {
 	svc := services.NewPriceSyncService(client, priceRepo, stockRepo, depositRepo)
 	mustSyncOnce(t, ctx, svc)
 
-	sp, err := priceRepo.GetLatestByTicker(ctx, "AAPL")
+	sp, err := priceRepo.GetOnOrBeforeDate(ctx, "AAPL", datex.FromTime(ktime.NowKST()))
 	if err != nil {
 		t.Fatalf("get latest: %v", err)
 	}
@@ -236,7 +237,7 @@ func TestPriceSyncServiceSyncsBenchmarksWithoutStockRows(t *testing.T) {
 	mustSyncOnce(t, ctx, svc)
 
 	for _, ticker := range []string{"SPY", "QQQ", "226490"} {
-		sp, err := priceRepo.GetLatestByTicker(ctx, ticker)
+		sp, err := priceRepo.GetOnOrBeforeDate(ctx, ticker, datex.FromTime(ktime.NowKST()))
 		if err != nil {
 			t.Fatalf("get latest %s: %v", ticker, err)
 		}
@@ -783,7 +784,7 @@ func TestPriceSyncServiceSkipsZeroPrice(t *testing.T) {
 	svc := services.NewPriceSyncService(client, priceRepo, stockRepo, depositRepo)
 	mustSyncOnce(t, ctx, svc)
 
-	sp, _ := priceRepo.GetLatestByTicker(ctx, "ZERO")
+	sp, _ := priceRepo.GetOnOrBeforeDate(ctx, "ZERO", datex.FromTime(ktime.NowKST()))
 	if sp != nil {
 		t.Errorf("want no saved price for zero-price ticker, got %v", sp.Price)
 	}
@@ -837,7 +838,7 @@ func TestPriceSyncServiceRetriesTransientFailure(t *testing.T) {
 	if vymCalls != 2 {
 		t.Errorf("GetPrice(VYM) calls = %d, want 2 (initial failure + one retry)", vymCalls)
 	}
-	sp, err := priceRepo.GetLatestByTicker(ctx, "VYM")
+	sp, err := priceRepo.GetOnOrBeforeDate(ctx, "VYM", datex.FromTime(ktime.NowKST()))
 	if err != nil {
 		t.Fatalf("get latest: %v", err)
 	}

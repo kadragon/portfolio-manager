@@ -40,7 +40,6 @@ type Querier interface {
 	GetFirstDepositDate(ctx context.Context) (datex.Date, error)
 	GetGroup(ctx context.Context, id uuidx.UUID) (Group, error)
 	GetHoldingByID(ctx context.Context, id uuidx.UUID) (Holding, error)
-	GetLatestStockPriceByTicker(ctx context.Context, ticker string) (StockPrice, error)
 	GetStockByID(ctx context.Context, id uuidx.UUID) (Stock, error)
 	GetStockByTicker(ctx context.Context, ticker string) (Stock, error)
 	GetStockPriceByTickerAndDate(ctx context.Context, arg GetStockPriceByTickerAndDateParams) (StockPrice, error)

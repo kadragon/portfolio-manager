@@ -55,6 +55,9 @@ func priceSet(ctx context.Context, c *container.Container, args []string) error 
 	if err != nil {
 		return fmt.Errorf("invalid -date: %w", err)
 	}
+	if today := datex.FromTime(ktime.NowKST()); priceDate.ISO() > today.ISO() {
+		return fmt.Errorf("-date %s is after today (%s KST)", priceDate.ISO(), today.ISO())
+	}
 	price, err := numeric.FromString(strings.TrimSpace(*priceRaw))
 	if err != nil {
 		return fmt.Errorf("invalid -price: %w", err)

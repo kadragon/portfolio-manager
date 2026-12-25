@@ -67,10 +67,11 @@ func (s *PriceService) loadCached(ctx context.Context, ticker string, date datex
 	return nil
 }
 
-// LatestPrice returns the most recent stored price for ticker, or nil if absent.
+// LatestPrice returns the most recent price stored for ticker up to today, or nil
+// if absent. A row dated in the future is not a current price.
 // A US quote dated after its session gives way to that session's stored close.
 func (s *PriceService) LatestPrice(ctx context.Context, ticker string) (*models.StockPrice, error) {
-	sp, err := s.stockPrices.GetLatestByTicker(ctx, ticker)
+	sp, err := s.stockPrices.GetOnOrBeforeDate(ctx, ticker, datex.FromTime(s.todayProvider()))
 	if err != nil {
 		return nil, fmt.Errorf("latest stored price: %w", err)
 	}
