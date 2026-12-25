@@ -227,8 +227,8 @@ func judgeStoredClose(row models.StockPrice, traded []string, windows []repairWi
 		return false, "broker lists no session for this ticker, but no other ticker in the same currency confirms a closure"
 	}
 	// Until 09:00 KST the next day it is still price_date in UTC. The former Docker
-	// deployment dated current quotes by a UTC clock, and a sync that crosses KST
-	// midnight keeps the date it started on, so such a row may be a current quote.
+	// deployment dated current quotes by a UTC clock, and a sync that crossed KST
+	// midnight used to keep the date it started on, so such a row may be a current quote.
 	created := datex.FromTime(row.CreatedAt.Time).ISO()
 	if row.CreatedAt.UTC().Format(time.DateOnly) <= date {
 		return false, fmt.Sprintf("market closed, but the row was created early on %s and may be a current quote", created)

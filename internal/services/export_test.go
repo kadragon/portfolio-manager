@@ -28,7 +28,8 @@ func IsProvisionalQuoteForTest(sp *models.StockPrice, now time.Time) bool {
 	return isProvisionalQuote(sp, now)
 }
 
-// SetNowForTest fixes the clock SyncOnce reads. Saved rows keep the real time.
+// SetNowForTest fixes the clock SyncOnce reads. Historical closes are still saved
+// with the real time.
 func (s *PriceSyncService) SetNowForTest(now time.Time) {
 	s.now = func() time.Time { return now }
 }

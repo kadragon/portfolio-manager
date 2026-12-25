@@ -304,3 +304,57 @@ func TestSyncDoesNotCountOpenSessionBarAsClose(t *testing.T) {
 		})
 	}
 }
+
+// midnightClient moves the sync's clock past midnight while it answers the quote for
+// crossAt, the way a slow pass or a laptop that slept does.
+type midnightClient struct {
+	*trackingClient
+	crossAt string
+	cross   func()
+}
+
+func (c midnightClient) GetPrice(ticker, preferredExchange string) (services.PriceQuote, error) {
+	if ticker == c.crossAt {
+		c.cross()
+	}
+	return c.trackingClient.GetPrice(ticker, preferredExchange)
+}
+
+// A pass started at 23:59 on Tuesday reads the later tickers on Wednesday. Those
+// quotes are Wednesday's, and Tuesday gets its real close; a quote read before
+// midnight stays provisional, so the next sync replaces it (#256).
+func TestSyncCrossingMidnightDatesQuotesByFetchTime(t *testing.T) {
+	const before, after = "005930", "035720" // held stocks sync in ticker order
+	tuesday := datex.New(2026, time.December, 15)
+	wednesday := datex.New(2026, time.December, 16)
+	ctx := context.Background()
+	_, repo, stocks, groups, deposits := newSyncReposWithDB(t)
+	group, err := groups.Create(ctx, "KR", 0)
+	if err != nil {
+		t.Fatalf("create group: %v", err)
+	}
+	quotes := map[string]services.PriceQuote{}
+	for _, ticker := range []string{before, after} {
+		if _, err := stocks.Create(ctx, ticker, group.ID); err != nil {
+			t.Fatalf("create %s: %v", ticker, err)
+		}
+		quotes[ticker] = services.PriceQuote{Symbol: ticker, Currency: "KRW", Price: 100}
+	}
+	client := &trackingClient{quotesByTicker: quotes}
+	var svc *services.PriceSyncService
+	svc = services.NewPriceSyncService(midnightClient{client, after, func() {
+		svc.SetNowForTest(wednesday.Add(10 * time.Hour))
+	}}, repo, stocks, deposits)
+	svc.SetNowForTest(tuesday.Add(23*time.Hour + 59*time.Minute))
+
+	mustSyncOnce(t, ctx, svc)
+	wantPrice(t, repo, before, tuesday, 100)
+	wantPrice(t, repo, after, tuesday, 50)
+	wantPrice(t, repo, after, wednesday, 100)
+
+	mustSyncOnce(t, ctx, svc)
+	for _, ticker := range []string{before, after} {
+		wantPrice(t, repo, ticker, tuesday, 50)
+		wantPrice(t, repo, ticker, wednesday, 100)
+	}
+}
