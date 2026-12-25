@@ -229,3 +229,28 @@ func TestRunDashboardRejectsInvalidBenchmarkMode(t *testing.T) {
 		t.Fatal("expected error for an unknown -benchmark-mode value")
 	}
 }
+
+func TestDashboardEmpty(t *testing.T) {
+	for _, name := range []string{"no accounts", "no deposits"} {
+		t.Run(name, func(t *testing.T) {
+			c := newStockContainer(t)
+			ctx := t.Context()
+			if name == "no accounts" {
+				d, err := datex.ParseDate("2026-01-01")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := c.Deposits.Create(ctx, numeric.FromInt(100), d, sql.NullString{}); err != nil {
+					t.Fatal(err)
+				}
+			} else if _, err := c.Accounts.Create(ctx, "cash", numeric.FromInt(100)); err != nil {
+				t.Fatal(err)
+			}
+			data := captureDashboardOutput(t, func() error { return runDashboard(ctx, c, nil) })
+			var summary map[string]json.RawMessage
+			if err := json.Unmarshal(data, &summary); err != nil || summary["TotalAssets"] == nil {
+				t.Fatalf("expected dashboard summary, got %s (%v)", data, err)
+			}
+		})
+	}
+}

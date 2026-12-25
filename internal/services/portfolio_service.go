@@ -159,18 +159,26 @@ func (s *PortfolioService) GetPortfolioSummary(ctx context.Context, includeChang
 	})
 
 	totalCash := numeric.Zero
-	if accs, err := s.accounts.ListAll(ctx); err == nil {
-		for _, a := range accs {
-			totalCash = numeric.Wrap(totalCash.Add(a.CashBalance.Decimal))
-		}
+	accs, err := s.accounts.ListAll(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list accounts: %w", err)
+	}
+	for _, a := range accs {
+		totalCash = numeric.Wrap(totalCash.Add(a.CashBalance.Decimal))
 	}
 
 	totalInvested := numeric.Zero
-	deposits, _ := s.deposits.ListAll(ctx)
+	deposits, err := s.deposits.ListAll(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list deposits: %w", err)
+	}
 	for _, d := range deposits {
 		totalInvested = numeric.Wrap(totalInvested.Add(d.Amount.Decimal))
 	}
-	firstDate, _ := s.deposits.GetFirstDepositDate(ctx)
+	firstDate, err := s.deposits.GetFirstDepositDate(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("get first deposit date: %w", err)
+	}
 
 	totalAssets := numeric.Wrap(totalStockValue.Add(totalCash.Decimal))
 

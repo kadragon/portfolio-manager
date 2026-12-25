@@ -3,13 +3,16 @@ package services_test
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/kadragon/portfolio-manager/internal/container"
 	"github.com/kadragon/portfolio-manager/internal/datex"
 	"github.com/kadragon/portfolio-manager/internal/db"
+	"github.com/kadragon/portfolio-manager/internal/db/sqlc"
 	"github.com/kadragon/portfolio-manager/internal/numeric"
+	"github.com/kadragon/portfolio-manager/internal/repositories"
 	"github.com/kadragon/portfolio-manager/internal/services"
 )
 
@@ -613,5 +616,36 @@ func TestGetPortfolioSummaryTimingMatchedRejectsStaleDepositPrice(t *testing.T) 
 		if b.ReturnRate != nil {
 			t.Errorf("%s ReturnRate = %v, want nil (priced off a 2021 close)", b.Ticker, b.ReturnRate)
 		}
+	}
+}
+
+// Fail the single-row date lookup while allowing the deposit list query.
+type failedDepositDateDB struct{ *sql.DB }
+
+func (db failedDepositDateDB) QueryRowContext(ctx context.Context, _ string, _ ...any) *sql.Row {
+	return db.DB.QueryRowContext(ctx, "SELECT * FROM missing_deposit_date")
+}
+
+func TestGetPortfolioSummaryReadErrors(t *testing.T) {
+	for _, tc := range []struct{ read, ddl string }{
+		{"list accounts", "ALTER TABLE accounts DROP COLUMN cash_balance_krw"},
+		{"list deposits", "DROP TABLE deposits"},
+		{"get first deposit date", ""},
+	} {
+		t.Run(tc.read, func(t *testing.T) {
+			c := newPortfolioContainer(t)
+			if tc.ddl != "" {
+				if _, err := c.DB.ExecContext(t.Context(), tc.ddl); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				c.Deposits = repositories.NewDepositRepository(sqlc.New(failedDepositDateDB{c.DB}))
+			}
+			ps := services.NewPortfolioService(c.Groups, c.Stocks, c.Holdings, c.Accounts, c.Deposits, services.NewPriceService(c.StockPrices), nil)
+			summary, err := ps.GetPortfolioSummary(t.Context(), false, services.BenchmarkModeLumpSum)
+			if summary != nil || err == nil || !strings.Contains(err.Error(), tc.read+":") {
+				t.Fatalf("got summary=%v, err=%v, want no summary and %q error", summary != nil, err, tc.read)
+			}
+		})
 	}
 }
