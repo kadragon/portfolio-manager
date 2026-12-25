@@ -147,7 +147,7 @@ func TestRepairIgnoresCurrentQuoteSavedOnHoliday(t *testing.T) {
 	}
 }
 
-// A quote dated by a UTC clock, or by a sync that started before KST midnight, is
+// A quote dated by a UTC clock, or by an older sync that crossed KST midnight, is
 // created on the KST day after its price_date.
 func TestRepairLeavesQuoteCreatedEarlyNextDayUndetermined(t *testing.T) {
 	tests := []struct {

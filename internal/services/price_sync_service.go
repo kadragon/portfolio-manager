@@ -145,9 +145,7 @@ func (s *PriceSyncService) SyncOnce(ctx context.Context) (SyncResult, error) {
 	}
 
 	started := s.now()
-	today := datex.FromTime(started)
-	baseDates := s.syncHistoricalDates(today)
-	depositDates, err := s.benchmarkDepositDates(ctx, today)
+	depositDates, err := s.benchmarkDepositDates(ctx, datex.FromTime(started))
 	if err != nil {
 		return result, err
 	}
@@ -175,6 +173,11 @@ func (s *PriceSyncService) SyncOnce(ctx context.Context) (SyncResult, error) {
 			}
 			continue
 		}
+		// A pass can cross midnight KST, so each quote is dated by the time it arrived
+		// and not by the start of the pass. Stamping the row with that same time keeps a
+		// quote from before midnight provisional even when it is saved after.
+		fetched := s.now()
+		today := datex.FromTime(fetched)
 
 		exc := sql.NullString{}
 		if quote.Exchange != "" {
@@ -186,7 +189,7 @@ func (s *PriceSyncService) SyncOnce(ctx context.Context) (SyncResult, error) {
 		cached, _ := s.stockPrices.GetByTickerAndDate(ctx, target.ticker, today)
 		if cached != nil && cached.UpdatedAt.After(started) && !cached.UpdatedAt.Before(confirmedFrom(cached.Currency, today)) {
 			log.Printf("price sync: %s: kept today's close entered by hand", target.ticker)
-		} else if _, err := s.stockPrices.Save(ctx, target.ticker, today, price, quote.Currency, quote.Name, exc); err != nil {
+		} else if _, err := s.stockPrices.SaveAt(ctx, target.ticker, today, price, quote.Currency, quote.Name, exc, ktime.New(fetched)); err != nil {
 			log.Printf("price sync: save %s: %v", target.ticker, err)
 			result.UnsavedPrices++
 		}
@@ -206,7 +209,7 @@ func (s *PriceSyncService) SyncOnce(ctx context.Context) (SyncResult, error) {
 		}
 
 		// Fetch any missing historical closes (fetch-once: immutable past data).
-		for _, targetDate := range baseDates {
+		for _, targetDate := range s.syncHistoricalDates(today) {
 			if _, canceled := s.syncCloseOnOrBefore(ctx, target.ticker, targetDate, preferredExchange, quote, exc); canceled {
 				return result, fmt.Errorf("interrupted: %w", ctx.Err())
 			}
