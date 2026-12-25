@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/kadragon/portfolio-manager/internal/datex"
 	"github.com/kadragon/portfolio-manager/internal/ktime"
@@ -304,5 +305,36 @@ func TestPriceSetRejectsFutureDate(t *testing.T) {
 	}
 	if err := set(today); err != nil {
 		t.Errorf("price set for today: %v", err)
+	}
+}
+
+// A Korean close entered the same evening is stored as confirmed, one entered while
+// the session is open is not (#254).
+func TestPriceSetConfirmsCloseAfterSession(t *testing.T) {
+	t.Cleanup(func() { nowKST = ktime.NowKST })
+	ctx := context.Background()
+	c := newStockContainer(t)
+	tuesday := datex.New(2026, 12, 15)
+	for _, tc := range []struct{ entered, savedAt string }{
+		{"2026-12-15 11:00", "2026-12-15 11:00"},
+		{"2026-12-15 18:00", "2026-12-16 02:30"}, // midnight plus the 2h30m since the close
+	} {
+		entered, err := time.ParseInLocation("2006-01-02 15:04", tc.entered, ktime.KST)
+		if err != nil {
+			t.Fatal(err)
+		}
+		nowKST = func() time.Time { return entered }
+		if err := runPrice(ctx, c, []string{
+			"set", "-ticker", "005930", "-date", tuesday.ISO(), "-price", "100", "-currency", "KRW", "-name", "삼성전자",
+		}); err != nil {
+			t.Fatalf("price set: %v", err)
+		}
+		sp, err := c.StockPrices.GetByTickerAndDate(ctx, "005930", tuesday)
+		if err != nil || sp == nil {
+			t.Fatalf("get price: %v, %v", sp, err)
+		}
+		if got := sp.UpdatedAt.In(ktime.KST).Format("2006-01-02 15:04"); got != tc.savedAt {
+			t.Errorf("entered %s: updated_at = %s, want %s", tc.entered, got, tc.savedAt)
+		}
 	}
 }

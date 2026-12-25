@@ -14,6 +14,9 @@ import (
 	"github.com/kadragon/portfolio-manager/internal/services"
 )
 
+// nowKST is the clock `price set` reads; tests fix it.
+var nowKST = ktime.NowKST
+
 func runPrice(ctx context.Context, c *container.Container, args []string) error {
 	if len(args) == 0 {
 		return fmt.Errorf("usage: pm price list|set|delete|repair [flags]")
@@ -55,7 +58,8 @@ func priceSet(ctx context.Context, c *container.Container, args []string) error 
 	if err != nil {
 		return fmt.Errorf("invalid -date: %w", err)
 	}
-	if today := datex.FromTime(ktime.NowKST()); priceDate.ISO() > today.ISO() {
+	now := nowKST()
+	if today := datex.FromTime(now); priceDate.ISO() > today.ISO() {
 		return fmt.Errorf("-date %s is after today (%s KST)", priceDate.ISO(), today.ISO())
 	}
 	price, err := numeric.FromString(strings.TrimSpace(*priceRaw))
@@ -105,7 +109,8 @@ func priceSet(ctx context.Context, c *container.Container, args []string) error 
 		}
 	}
 
-	stored, err := c.StockPrices.Save(ctx, ticker, priceDate, price, currency, name, exchange)
+	savedAt := ktime.New(services.ManualCloseSavedAt(currency, priceDate, now))
+	stored, err := c.StockPrices.SaveAt(ctx, ticker, priceDate, price, currency, name, exchange, savedAt)
 	if err != nil {
 		return fmt.Errorf("set cached stock price: %w", err)
 	}

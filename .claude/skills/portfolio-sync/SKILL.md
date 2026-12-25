@@ -68,6 +68,9 @@ blindly.
 There is no longer a background job doing this every 15 minutes — if the user or another skill
 (e.g. rebalance-plan) needs current prices, run this explicitly first.
 
+A Korean close the user entered with `price set` after that day's 15:30 close is kept: the sync
+logs `kept today's close entered by hand` and does not store its quote for that date.
+
 ## Backfill a date range for one ticker
 
 ```bash

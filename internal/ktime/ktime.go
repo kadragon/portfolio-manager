@@ -10,13 +10,16 @@ import (
 )
 
 // KST is the Asia/Seoul location, the project-wide timezone.
-var KST = mustLoadKST()
+var KST = loadLocation("Asia/Seoul", "KST", 9)
 
-func mustLoadKST() *time.Location {
-	loc, err := time.LoadLocation("Asia/Seoul")
+// NewYork is the America/New_York location, the clock US sessions run on.
+var NewYork = loadLocation("America/New_York", "EST", -5)
+
+// loadLocation falls back to a fixed offset if the tz database is unavailable.
+func loadLocation(name, abbreviation string, offsetHours int) *time.Location {
+	loc, err := time.LoadLocation(name)
 	if err != nil {
-		// Fallback to a fixed +09:00 offset if the tz database is unavailable.
-		return time.FixedZone("KST", 9*60*60)
+		return time.FixedZone(abbreviation, offsetHours*60*60)
 	}
 	return loc
 }
