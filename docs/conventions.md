@@ -47,5 +47,6 @@
   `func run<Resource>(ctx, c *container.Container, args []string) error` 하나씩
 - 매 verb는 자체 `flag.NewFlagSet` 사용, 파싱은 공용 `parseFlags` 헬퍼(`output.go`) 경유
 - 출력은 `printJSON`으로 들여쓴 JSON을 stdout에 — 사람이 읽는 포맷팅은 호출하는 스킬의 몫
+- `-id`로 행을 읽는 verb는 `helpers.go`의 `loadByID`/`loadByIDFlag`/`deleteByID`를 쓴다 — 잘못된 id·없는 행 에러를 한곳에서 처리
 - `update` verb는 `fs.Visit`으로 실제 전달된 플래그만 반영(부분 업데이트), 나머지 필드는 기존 값 유지
 - 저장소/서비스 호출 에러는 항상 `fmt.Errorf("<동작>: %w", err)`로 래핑 (wrapcheck 강제)

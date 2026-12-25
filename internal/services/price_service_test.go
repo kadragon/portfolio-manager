@@ -118,6 +118,25 @@ func TestGetStockPriceStaleReturn(t *testing.T) {
 	}
 }
 
+// TestGetStockPriceIgnoresNonPositiveToday verifies that an unusable row for today
+// reads as no price instead of falling back to an older one.
+func TestGetStockPriceIgnoresNonPositiveToday(t *testing.T) {
+	r := newPriceRepo(t)
+	ctx := context.Background()
+	today := datex.New(2026, time.June, 1)
+	for date, price := range map[datex.Date]int64{datex.New(2026, time.May, 29): 100, today: 0} {
+		if _, err := r.Save(ctx, "005930", date, numeric.FromInt(price), "USD", "name", sql.NullString{}); err != nil {
+			t.Fatalf("save: %v", err)
+		}
+	}
+
+	svc := services.NewPriceService(r).WithTodayProvider(func() time.Time { return today.Time })
+	price, currency, name := svc.GetStockPrice(ctx, "005930")
+	if !price.IsZero() || currency != "KRW" || name != "" {
+		t.Errorf("GetStockPrice = %s %q %q, want 0 KRW and no name", price, currency, name)
+	}
+}
+
 // TestGetStockChangeRatesNoData returns nil when DB has no price data.
 func TestGetStockChangeRatesNoData(t *testing.T) {
 	r := newPriceRepo(t)

@@ -27,9 +27,9 @@ func benchmarkRates(t *testing.T, c *container.Container, today datex.Date, mode
 	t.Helper()
 	prices := services.NewPriceService(c.StockPrices).WithTodayProvider(func() time.Time { return today.Time })
 	svc := services.NewPortfolioService(c.Groups, c.Stocks, c.Holdings, c.Accounts, c.Deposits, prices, nil)
-	summary, err := svc.GetPortfolioSummaryWithBenchmarkMode(context.Background(), false, mode)
+	summary, err := svc.GetPortfolioSummary(context.Background(), false, mode)
 	if err != nil {
-		t.Fatalf("GetPortfolioSummaryWithBenchmarkMode: %v", err)
+		t.Fatalf("GetPortfolioSummary: %v", err)
 	}
 	rates := map[string]string{}
 	for _, b := range summary.BenchmarkReturns {

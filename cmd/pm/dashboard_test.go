@@ -111,22 +111,6 @@ func TestRunDashboardRejectsAscWithoutSort(t *testing.T) {
 	}
 }
 
-func TestRunDashboardRejectsSortWithoutPriceService(t *testing.T) {
-	ctx := context.Background()
-	c := newStockContainer(t)
-	// container.New/NewWithQueries always wire a DB-backed PriceService regardless
-	// of KIS config, so simulate the no-price-service fallback (GetHoldingsByGroup
-	// path) directly, matching how PortfolioService documents priceService as optional.
-	c.Portfolio = services.NewPortfolioService(c.Groups, c.Stocks, c.Holdings, c.Accounts, c.Deposits, nil, nil)
-
-	if c.Portfolio.HasPriceService() {
-		t.Fatal("expected no price service wired")
-	}
-	if err := runDashboard(ctx, c, []string{"-sort", "value"}); err == nil {
-		t.Fatal("expected error when -sort is used without a price service")
-	}
-}
-
 func TestRunDashboardSortsMissingOneYearHistoryLast(t *testing.T) {
 	ctx := context.Background()
 	c := newStockContainer(t)
@@ -243,16 +227,5 @@ func TestRunDashboardRejectsInvalidBenchmarkMode(t *testing.T) {
 
 	if err := runDashboard(ctx, c, []string{"-benchmark-mode", "dollar-cost"}); err == nil {
 		t.Fatal("expected error for an unknown -benchmark-mode value")
-	}
-}
-
-func TestRunDashboardRejectsBenchmarkModeWithoutPriceService(t *testing.T) {
-	ctx := context.Background()
-	c := newStockContainer(t)
-	// Same fallback simulation as TestRunDashboardRejectsSortWithoutPriceService.
-	c.Portfolio = services.NewPortfolioService(c.Groups, c.Stocks, c.Holdings, c.Accounts, c.Deposits, nil, nil)
-
-	if err := runDashboard(ctx, c, []string{"-benchmark-mode", "timing-matched"}); err == nil {
-		t.Fatal("expected error when -benchmark-mode timing-matched is used without a price service")
 	}
 }

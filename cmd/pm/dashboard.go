@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"sort"
@@ -17,9 +16,7 @@ import (
 // to how each row's sort key is read off a GroupHoldingPair.
 var sortableDashboardKeys = map[string]bool{"value": true, "1d": true, "1m": true, "6m": true, "1y": true}
 
-// runDashboard prints the portfolio summary, falling back to a per-group
-// holdings breakdown when no price service is configured or the summary
-// computation fails for a price-service reason — mirrors DashboardHandler.index.
+// runDashboard prints the portfolio summary.
 func runDashboard(ctx context.Context, c *container.Container, args []string) error {
 	fs := flag.NewFlagSet("pm dashboard", flag.ExitOnError)
 	noChangeRates := fs.Bool("no-change-rates", false, "skip benchmark change-rate computation (faster)")
@@ -44,39 +41,14 @@ func runDashboard(ctx context.Context, c *container.Container, args []string) er
 		return fmt.Errorf("-asc requires -sort to be specified")
 	}
 
-	if c.Portfolio == nil {
-		return fmt.Errorf("portfolio service not configured")
-	}
-
-	if c.Portfolio.HasPriceService() {
-		summary, err := c.Portfolio.GetPortfolioSummaryWithBenchmarkMode(ctx, !*noChangeRates, mode)
-		if err == nil {
-			if *sortKey != "" {
-				sortDashboardHoldings(summary.Holdings, *sortKey, *asc)
-			}
-			return printJSON(summary)
-		}
-		if !errors.Is(err, services.ErrNoPriceService) {
-			return fmt.Errorf("portfolio summary: %w", err)
-		}
-	}
-
-	// The per-group fallback below carries no ValueKRW/ChangeRates fields, so
-	// -sort has nothing to operate on — fail loudly instead of silently ignoring it.
-	if *sortKey != "" {
-		return fmt.Errorf("-sort %q requires priced dashboard data (no price service configured)", *sortKey)
-	}
-	// Same reason as -sort: the fallback carries no benchmark block at all, so a
-	// requested non-default benchmark mode would be silently dropped.
-	if mode != services.BenchmarkModeLumpSum {
-		return fmt.Errorf("-benchmark-mode %q requires priced dashboard data (no price service configured)", mode)
-	}
-
-	groupHoldings, err := c.Portfolio.GetHoldingsByGroup(ctx)
+	summary, err := c.Portfolio.GetPortfolioSummary(ctx, !*noChangeRates, mode)
 	if err != nil {
-		return fmt.Errorf("holdings by group: %w", err)
+		return fmt.Errorf("portfolio summary: %w", err)
 	}
-	return printJSON(groupHoldings)
+	if *sortKey != "" {
+		sortDashboardHoldings(summary.Holdings, *sortKey, *asc)
+	}
+	return printJSON(summary)
 }
 
 // sortDashboardHoldings orders holdings in place by sortKey, best-first unless

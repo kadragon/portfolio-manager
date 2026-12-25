@@ -107,21 +107,9 @@ func printHoldingsBrief(holdings []holdingOutput, withAccount bool) {
 }
 
 func holdingGet(ctx context.Context, c *container.Container, args []string) error {
-	fs := flag.NewFlagSet("pm holding get", flag.ExitOnError)
-	idRaw := fs.String("id", "", "holding id (required)")
-	if err := parseFlags(fs, args); err != nil {
+	_, holding, err := loadByIDFlag(ctx, "holding", "get", args, c.Holdings.GetByID)
+	if err != nil {
 		return err
-	}
-	id, err := uuidx.Parse(*idRaw)
-	if err != nil {
-		return fmt.Errorf("invalid -id: %w", err)
-	}
-	holding, err := c.Holdings.GetByID(ctx, id)
-	if err != nil {
-		return fmt.Errorf("get holding: %w", err)
-	}
-	if holding == nil {
-		return fmt.Errorf("holding %s not found", *idRaw)
 	}
 	output, err := enrichHoldings(ctx, c, []models.Holding{*holding})
 	if err != nil {
@@ -328,24 +316,5 @@ func holdingUpdate(ctx context.Context, c *container.Container, args []string) e
 }
 
 func holdingDelete(ctx context.Context, c *container.Container, args []string) error {
-	fs := flag.NewFlagSet("pm holding delete", flag.ExitOnError)
-	idRaw := fs.String("id", "", "holding id (required)")
-	if err := parseFlags(fs, args); err != nil {
-		return err
-	}
-	id, err := uuidx.Parse(*idRaw)
-	if err != nil {
-		return fmt.Errorf("invalid -id: %w", err)
-	}
-	existing, err := c.Holdings.GetByID(ctx, id)
-	if err != nil {
-		return fmt.Errorf("get holding: %w", err)
-	}
-	if existing == nil {
-		return fmt.Errorf("holding %s not found", *idRaw)
-	}
-	if err := c.Holdings.Delete(ctx, id); err != nil {
-		return fmt.Errorf("delete holding: %w", err)
-	}
-	return printJSON(map[string]string{"status": "deleted", "id": id.String()})
+	return deleteByID(ctx, "holding", args, c.Holdings.GetByID, c.Holdings.Delete)
 }

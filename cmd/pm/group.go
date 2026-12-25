@@ -32,21 +32,9 @@ func runGroup(ctx context.Context, c *container.Container, args []string) error 
 }
 
 func groupGet(ctx context.Context, c *container.Container, args []string) error {
-	fs := flag.NewFlagSet("pm group get", flag.ExitOnError)
-	idRaw := fs.String("id", "", "group id (required)")
-	if err := parseFlags(fs, args); err != nil {
+	_, group, err := loadByIDFlag(ctx, "group", "get", args, c.Groups.GetByID)
+	if err != nil {
 		return err
-	}
-	id, err := uuidx.Parse(*idRaw)
-	if err != nil {
-		return fmt.Errorf("invalid -id: %w", err)
-	}
-	group, err := c.Groups.GetByID(ctx, id)
-	if err != nil {
-		return fmt.Errorf("get group: %w", err)
-	}
-	if group == nil {
-		return fmt.Errorf("group %s not found", *idRaw)
 	}
 	return printJSON(group)
 }
@@ -112,24 +100,5 @@ func groupUpdate(ctx context.Context, c *container.Container, args []string) err
 }
 
 func groupDelete(ctx context.Context, c *container.Container, args []string) error {
-	fs := flag.NewFlagSet("pm group delete", flag.ExitOnError)
-	idRaw := fs.String("id", "", "group id (required)")
-	if err := parseFlags(fs, args); err != nil {
-		return err
-	}
-	id, err := uuidx.Parse(*idRaw)
-	if err != nil {
-		return fmt.Errorf("invalid -id: %w", err)
-	}
-	existing, err := c.Groups.GetByID(ctx, id)
-	if err != nil {
-		return fmt.Errorf("get group: %w", err)
-	}
-	if existing == nil {
-		return fmt.Errorf("group %s not found", *idRaw)
-	}
-	if err := c.Groups.Delete(ctx, id); err != nil {
-		return fmt.Errorf("delete group: %w", err)
-	}
-	return printJSON(map[string]string{"status": "deleted", "id": id.String()})
+	return deleteByID(ctx, "group", args, c.Groups.GetByID, c.Groups.Delete)
 }
