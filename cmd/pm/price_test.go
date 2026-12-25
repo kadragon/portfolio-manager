@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/kadragon/portfolio-manager/internal/datex"
+	"github.com/kadragon/portfolio-manager/internal/ktime"
 	"github.com/kadragon/portfolio-manager/internal/numeric"
 	"github.com/kadragon/portfolio-manager/internal/services"
 )
@@ -276,5 +277,32 @@ func TestPriceRepairRejectsBadInvocation(t *testing.T) {
 	}
 	if err := runPrice(ctx, c, []string{"repair", "confirm"}); err == nil {
 		t.Error("expected error for a stray argument")
+	}
+}
+
+// A future date would keep the typed price current until it passes (#251).
+func TestPriceSetRejectsFutureDate(t *testing.T) {
+	ctx := context.Background()
+	c := newStockContainer(t)
+	today := datex.FromTime(ktime.NowKST())
+	tomorrow := datex.FromTime(today.AddDate(0, 0, 1))
+	set := func(d datex.Date) error {
+		return runPrice(ctx, c, []string{
+			"set", "-ticker", "VOO", "-date", d.ISO(), "-price", "1", "-currency", "USD", "-name", "VOO",
+		})
+	}
+
+	if err := set(tomorrow); err == nil {
+		t.Error("expected error for a date after today")
+	}
+	stored, err := c.StockPrices.GetByTickerAndDate(ctx, "VOO", tomorrow)
+	if err != nil {
+		t.Fatalf("get price: %v", err)
+	}
+	if stored != nil {
+		t.Errorf("rejected price was stored: %+v", stored)
+	}
+	if err := set(today); err != nil {
+		t.Errorf("price set for today: %v", err)
 	}
 }

@@ -380,3 +380,24 @@ func TestBuildSnapshotUsesCloseOfQuotedSession(t *testing.T) {
 		t.Errorf("price = %v, want Tuesday's close 80", got)
 	}
 }
+
+// A stored row dated in the future must not value a holding (#251).
+func TestBuildSnapshotIgnoresFutureDatedPrice(t *testing.T) {
+	ctx := context.Background()
+	c := newSnapshotContainer(t)
+	seedSnapshot(t, c)
+	nextYear := datex.FromTime(ktime.NowKST().AddDate(1, 0, 0))
+	if _, err := c.StockPrices.Save(ctx, "VOO", nextYear, mustDec(t, "1"), "USD", "VOO", sql.NullString{}); err != nil {
+		t.Fatalf("save future price: %v", err)
+	}
+
+	out, err := buildSnapshot(ctx, c, 1400, 7)
+	if err != nil {
+		t.Fatalf("buildSnapshot: %v", err)
+	}
+	for _, h := range out.Accounts[0].Holdings {
+		if h.Ticker == "VOO" && h.Price != 500 {
+			t.Errorf("VOO price = %v, want today's 500", h.Price)
+		}
+	}
+}

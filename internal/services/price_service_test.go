@@ -354,3 +354,21 @@ func TestGetStockChangeRatesNearestPastDate(t *testing.T) {
 		t.Error("want non-zero 1y rate from nearest prior date, got zero")
 	}
 }
+
+// With no price stored for today, the fallback is the latest past close, never a
+// row dated in the future (#251).
+func TestCurrentPriceIgnoresFutureDatedRow(t *testing.T) {
+	repo := newPriceRepo(t)
+	today := datex.New(2026, time.June, 2)
+	saveClose(t, repo, "005930", datex.New(2026, time.June, 1), 500)
+	saveClose(t, repo, "005930", datex.New(2027, time.June, 2), 1)
+	saveClose(t, repo, "FUTUREONLY", datex.New(2027, time.June, 2), 1)
+	svc := services.NewPriceService(repo).WithTodayProvider(func() time.Time { return today.Time })
+
+	if price, _, _ := svc.GetStockPrice(context.Background(), "005930"); price.String() != "500" {
+		t.Errorf("price = %s, want the past close 500", price)
+	}
+	if price, _, _ := svc.GetStockPrice(context.Background(), "FUTUREONLY"); !price.IsZero() {
+		t.Errorf("price = %s, want none", price)
+	}
+}

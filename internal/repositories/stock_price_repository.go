@@ -57,19 +57,6 @@ func (r *StockPriceRepository) GetOnOrBeforeDate(ctx context.Context, ticker str
 	return &sp, nil
 }
 
-// GetLatestByTicker returns the most recently stored price for a ticker, or nil if absent.
-func (r *StockPriceRepository) GetLatestByTicker(ctx context.Context, ticker string) (*models.StockPrice, error) {
-	row, err := r.q.GetLatestStockPriceByTicker(ctx, ticker)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	sp := toStockPrice(row)
-	return &sp, nil
-}
-
 // ListByTickerRange returns cached prices for ticker within [from, to] (inclusive),
 // newest first, capped at limit rows.
 func (r *StockPriceRepository) ListByTickerRange(ctx context.Context, ticker string, from, to datex.Date, limit int64) ([]models.StockPrice, error) {

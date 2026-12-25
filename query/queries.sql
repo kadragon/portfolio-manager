@@ -156,9 +156,6 @@ SELECT deposit_date FROM deposits ORDER BY deposit_date ASC LIMIT 1;
 -- name: GetStockPriceByTickerAndDate :one
 SELECT * FROM stock_prices WHERE ticker = ? AND price_date = ?;
 
--- name: GetLatestStockPriceByTicker :one
-SELECT * FROM stock_prices WHERE ticker = ? ORDER BY price_date DESC LIMIT 1;
-
 -- name: GetStockPriceOnOrBeforeDate :one
 SELECT * FROM stock_prices WHERE ticker = ? AND price_date <= ? ORDER BY price_date DESC LIMIT 1;
 

@@ -477,27 +477,6 @@ func (q *Queries) GetHoldingByID(ctx context.Context, id uuidx.UUID) (Holding, e
 	return i, err
 }
 
-const getLatestStockPriceByTicker = `-- name: GetLatestStockPriceByTicker :one
-SELECT id, ticker, price, currency, name, exchange, price_date, created_at, updated_at FROM stock_prices WHERE ticker = ? ORDER BY price_date DESC LIMIT 1
-`
-
-func (q *Queries) GetLatestStockPriceByTicker(ctx context.Context, ticker string) (StockPrice, error) {
-	row := q.db.QueryRowContext(ctx, getLatestStockPriceByTicker, ticker)
-	var i StockPrice
-	err := row.Scan(
-		&i.ID,
-		&i.Ticker,
-		&i.Price,
-		&i.Currency,
-		&i.Name,
-		&i.Exchange,
-		&i.PriceDate,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-	)
-	return i, err
-}
-
 const getStockByID = `-- name: GetStockByID :one
 SELECT id, ticker, group_id, exchange, created_at, updated_at, name, asset_class, security_group FROM stocks WHERE id = ?
 `

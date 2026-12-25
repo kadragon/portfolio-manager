@@ -90,7 +90,8 @@ without re-reading the full collection. Never guess or fabricate a UUID.
   `-account` is omitted) — sorted by ticker: use it to check quantities against a list the user
   gives you instead of post-processing the JSON.
 - `price set` corrects one cached daily close. For a new `(ticker,date)` row, `-currency` and
-  `-name` are required; when updating an existing row, omitted metadata is preserved.
+  `-name` are required; when updating an existing row, omitted metadata is preserved. A `-date`
+  after today (KST) is rejected.
 - `price repair` lists closes stored under dates the ticker's market did not trade on (left by
   syncs before #227 was fixed). It calls KIS for every ticker with stored history and is a dry run:
   `corrupt` holds the rows to delete, `undetermined` the rows the broker data could not settle,
