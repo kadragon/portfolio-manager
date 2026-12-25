@@ -104,7 +104,8 @@ func (s *PriceService) closeOfQuotedSession(ctx context.Context, sp *models.Stoc
 // or nil. Unlike loadCached it never jumps forward to the latest price, so a
 // non-business target date resolves to the nearest prior trading day rather than
 // today's value — correct for historical change-rate lookups. A quote that no real
-// close replaced is passed over as if it were absent (see isProvisionalQuote).
+// close replaced is passed over as if it were absent (see isProvisionalQuote), and
+// today's own quote is read as loadCached reads it, so both sides of a rate agree.
 func (s *PriceService) getOnOrBefore(ctx context.Context, ticker string, date datex.Date) *models.StockPrice {
 	if s.stockPrices == nil {
 		return nil
@@ -112,7 +113,11 @@ func (s *PriceService) getOnOrBefore(ctx context.Context, ticker string, date da
 	now := s.todayProvider()
 	for {
 		sp, _ := s.stockPrices.GetOnOrBeforeDate(ctx, ticker, date)
-		if sp == nil || standsAsClose(sp, now) {
+		if sp == nil {
+			return nil
+		}
+		if standsAsClose(sp, now) {
+			sp, _ = s.closeOfQuotedSession(ctx, sp)
 			return sp
 		}
 		date = datex.FromTime(sp.PriceDate.AddDate(0, 0, -1))

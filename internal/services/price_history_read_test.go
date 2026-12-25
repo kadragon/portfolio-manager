@@ -222,3 +222,34 @@ func TestCurrentPriceUsesCloseOfQuotedSession(t *testing.T) {
 		})
 	}
 }
+
+// A deposit made today is priced by the same rule as the current price, so its
+// benchmark starts at 0% rather than at the gap between the quote and the close.
+func TestBenchmarksPriceTodaysDepositAtQuotedSessionClose(t *testing.T) {
+	ctx := context.Background()
+	sqlDB, repo, _, _, _ := newSyncReposWithDB(t)
+	today := datex.New(2026, time.February, 18) // Wednesday
+	for _, row := range []struct {
+		date    datex.Date
+		price   int64
+		savedAt time.Time
+	}{
+		{today, 50, today.Add(time.Hour)},
+		{datex.New(2026, time.February, 17), 80, today.Add(9 * time.Hour)},
+	} {
+		if _, err := repo.Save(ctx, "SPY", row.date, numeric.FromInt(row.price), "USD", "", sql.NullString{}); err != nil {
+			t.Fatalf("save %s: %v", row.date.ISO(), err)
+		}
+		if _, err := sqlDB.ExecContext(ctx, "UPDATE stock_prices SET updated_at = ? WHERE price_date = ?",
+			ktime.New(row.savedAt), row.date); err != nil {
+			t.Fatalf("backdate %s: %v", row.date.ISO(), err)
+		}
+	}
+	svc := services.NewPriceService(repo).WithTodayProvider(func() time.Time { return today.Add(10 * time.Hour) })
+	if rate := svc.GetStockChangeSince(ctx, "SPY", today); rate == nil || !rate.IsZero() {
+		t.Errorf("change since today's deposit = %v, want 0", rate)
+	}
+	if price, _ := svc.GetPriceOnOrBefore(ctx, "SPY", today); price == nil || price.String() != "80" {
+		t.Errorf("today's deposit priced at %v, want 80", price)
+	}
+}
