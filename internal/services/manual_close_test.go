@@ -53,6 +53,27 @@ func TestManualCloseSavedAt(t *testing.T) {
 	}
 }
 
+// A price entered while a sync is already running is newer than the sync's start, but
+// it is still an intraday price, so the sync's quote replaces it.
+func TestSyncReplacesIntradayEntryMadeDuringSync(t *testing.T) {
+	const ticker = "226490"
+	tuesday := datex.New(2026, 12, 15)
+	started := tuesday.Add(10 * time.Hour)
+	ctx := context.Background()
+	_, repo, stocks, _, deposits := newSyncReposWithDB(t)
+	client := &trackingClient{quotesByTicker: map[string]services.PriceQuote{
+		ticker: {Symbol: ticker, Currency: "KRW", Price: 100},
+	}}
+	savedAt := ktime.New(services.ManualCloseSavedAt("KRW", tuesday, started.Add(time.Minute)))
+	if _, err := repo.SaveAt(ctx, ticker, tuesday, numeric.FromInt(quotePrice), "KRW", "", sql.NullString{}, savedAt); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	svc := services.NewPriceSyncService(client, repo, stocks, deposits)
+	svc.SetNowForTest(started)
+	mustSyncOnce(t, ctx, svc)
+	wantPrice(t, repo, ticker, tuesday, 100)
+}
+
 // Tuesday's Korean close corrected at 18:00 is Tuesday's close from then on: a sync
 // that evening or the next day keeps it, and Wednesday's 1d rate reads it (#254).
 func TestManualCloseSurvivesSyncAndBacksChangeRate(t *testing.T) {

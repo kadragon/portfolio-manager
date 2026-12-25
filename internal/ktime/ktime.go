@@ -7,6 +7,7 @@ import (
 	"database/sql/driver"
 	"fmt"
 	"time"
+	_ "time/tzdata" // New York's daylight saving time must not depend on the host's tz database
 )
 
 // KST is the Asia/Seoul location, the project-wide timezone.

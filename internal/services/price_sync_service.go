@@ -180,10 +180,11 @@ func (s *PriceSyncService) SyncOnce(ctx context.Context) (SyncResult, error) {
 		if quote.Exchange != "" {
 			exc = sql.NullString{String: models.ShortExchangeCode(quote.Exchange), Valid: true}
 		}
-		// Only ManualCloseSavedAt stamps a row ahead of the clock: today's close is
-		// already entered by hand, and the quote must not replace it.
+		// Only ManualCloseSavedAt stamps a row ahead of the clock and past the time that
+		// confirms it: today's close is already entered by hand, and the quote must not
+		// replace it. A row merely saved since this pass started is not that far ahead.
 		cached, _ := s.stockPrices.GetByTickerAndDate(ctx, target.ticker, today)
-		if cached != nil && cached.UpdatedAt.After(started) {
+		if cached != nil && cached.UpdatedAt.After(started) && !cached.UpdatedAt.Before(confirmedFrom(cached.Currency, today)) {
 			log.Printf("price sync: %s: kept today's close entered by hand", target.ticker)
 		} else if _, err := s.stockPrices.Save(ctx, target.ticker, today, price, quote.Currency, quote.Name, exc); err != nil {
 			log.Printf("price sync: save %s: %v", target.ticker, err)
