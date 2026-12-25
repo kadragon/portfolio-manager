@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/kadragon/portfolio-manager/internal/datex"
@@ -36,7 +37,8 @@ func (s *PriceService) WithTodayProvider(fn func() time.Time) *PriceService {
 }
 
 // GetStockPrice returns (price, currency, name) for ticker from DB.
-// Returns today's price if available, otherwise the most recent cached price.
+// Returns today's price if available, otherwise the most recent cached price; the
+// stored close of the session a quote was saved in replaces it (closeOfQuotedSession).
 // Returns zero when no data exists.
 func (s *PriceService) GetStockPrice(ctx context.Context, ticker string) (numeric.Decimal, string, string) {
 	today := datex.FromTime(s.todayProvider())
@@ -54,14 +56,48 @@ func (s *PriceService) loadCached(ctx context.Context, ticker string, date datex
 	}
 	sp, _ := s.stockPrices.GetByTickerAndDate(ctx, ticker, date)
 	if sp != nil && sp.Price.IsPositive() {
+		sp, _ = s.closeOfQuotedSession(ctx, sp)
 		return sp
 	}
 	// Fall back to most-recent available price (handles weekends and holidays).
-	sp, _ = s.stockPrices.GetLatestByTicker(ctx, ticker)
+	sp, _ = s.LatestPrice(ctx, ticker)
 	if sp != nil && sp.Price.IsPositive() {
 		return sp
 	}
 	return nil
+}
+
+// LatestPrice returns the most recent stored price for ticker, or nil if absent.
+// A US quote dated after its session gives way to that session's stored close.
+func (s *PriceService) LatestPrice(ctx context.Context, ticker string) (*models.StockPrice, error) {
+	sp, err := s.stockPrices.GetLatestByTicker(ctx, ticker)
+	if err != nil {
+		return nil, fmt.Errorf("latest stored price: %w", err)
+	}
+	if sp == nil {
+		return nil, nil
+	}
+	return s.closeOfQuotedSession(ctx, sp)
+}
+
+// closeOfQuotedSession returns the stored close of the session sp was quoted in when
+// sp carries the date after it, and sp itself otherwise. A US quote saved between KST
+// midnight and sessionsClosedHour does: New York is still on the previous day's
+// session. On a lookup error sp is returned along with it.
+func (s *PriceService) closeOfQuotedSession(ctx context.Context, sp *models.StockPrice) (*models.StockPrice, error) {
+	y, m, d := sp.PriceDate.Date()
+	if sp.Currency == "KRW" || !sp.UpdatedAt.Before(time.Date(y, m, d, sessionsClosedHour, 0, 0, 0, ktime.KST)) {
+		return sp, nil
+	}
+	session := datex.FromTime(prevBizDay(sp.PriceDate.AddDate(0, 0, -1)))
+	stored, err := s.stockPrices.GetByTickerAndDate(ctx, sp.Ticker, session)
+	if err != nil {
+		return sp, fmt.Errorf("close of %s: %w", session.ISO(), err)
+	}
+	if standsAsClose(stored, s.todayProvider()) {
+		return stored, nil
+	}
+	return sp, nil
 }
 
 // getOnOrBefore returns the most recent stored close at or before the given date,
