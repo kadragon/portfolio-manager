@@ -2,7 +2,6 @@ package services
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"math"
 	"sort"
@@ -16,9 +15,6 @@ import (
 	"github.com/kadragon/portfolio-manager/internal/uuidx"
 )
 
-// ErrNoPriceService is returned by GetPortfolioSummary when no PriceService is wired.
-var ErrNoPriceService = errors.New("price service not configured")
-
 // PortfolioService aggregates portfolio data across groups, stocks, and holdings.
 type PortfolioService struct {
 	groups       *repositories.GroupRepository
@@ -31,7 +27,7 @@ type PortfolioService struct {
 }
 
 // NewPortfolioService builds a PortfolioService.
-// priceService and exchangeRate may be nil (only GetHoldingsByGroup available).
+// exchangeRate may be nil; USD holdings are then valued at zero KRW.
 func NewPortfolioService(
 	groups *repositories.GroupRepository,
 	stocks *repositories.StockRepository,
@@ -52,72 +48,13 @@ func NewPortfolioService(
 	}
 }
 
-// HasPriceService reports whether a PriceService is configured.
-func (s *PortfolioService) HasPriceService() bool {
-	return s.priceService != nil
-}
-
-// GetHoldingsByGroup returns all groups with their aggregated holdings (qty > 0).
-// Groups with no holdings are included with an empty StockHoldings list.
-func (s *PortfolioService) GetHoldingsByGroup(ctx context.Context) ([]models.GroupHoldings, error) {
-	groups, err := s.groups.ListAll(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	allStocks, err := s.stocks.ListAll(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	aggregated, err := s.holdings.GetAggregatedByStock(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	stocksByGroup := make(map[uuidx.UUID][]models.Stock)
-	for _, stock := range allStocks {
-		stocksByGroup[stock.GroupID] = append(stocksByGroup[stock.GroupID], stock)
-	}
-
-	result := make([]models.GroupHoldings, 0, len(groups))
-	for _, group := range groups {
-		stocks := stocksByGroup[group.ID]
-		stockHoldings := make([]models.StockHolding, 0)
-		for _, stock := range stocks {
-			qty, ok := aggregated[stock.ID]
-			if !ok || qty.IsZero() {
-				continue
-			}
-			stockHoldings = append(stockHoldings, models.StockHolding{
-				Stock:    stock,
-				Quantity: qty,
-			})
-		}
-		result = append(result, models.GroupHoldings{
-			Group:         group,
-			StockHoldings: stockHoldings,
-		})
-	}
-	return result, nil
-}
-
-// GetPortfolioSummary computes a full portfolio summary using DB-cached prices
-// and lump-sum benchmarks. Returns ErrNoPriceService if no PriceService is wired.
-// Pass includeChangeRates=false to skip per-stock historical price fetches (rebalance path).
-func (s *PortfolioService) GetPortfolioSummary(ctx context.Context, includeChangeRates bool) (*models.PortfolioSummary, error) {
-	return s.GetPortfolioSummaryWithBenchmarkMode(ctx, includeChangeRates, BenchmarkModeLumpSum)
-}
-
-// GetPortfolioSummaryWithBenchmarkMode is GetPortfolioSummary with an explicit
-// benchmark mode. An unknown mode is rejected rather than defaulted, so a typo
-// cannot silently return lump-sum numbers under a timing-matched label.
-func (s *PortfolioService) GetPortfolioSummaryWithBenchmarkMode(ctx context.Context, includeChangeRates bool, mode BenchmarkMode) (*models.PortfolioSummary, error) {
+// GetPortfolioSummary computes a full portfolio summary using DB-cached prices.
+// Pass includeChangeRates=false to skip per-stock historical price lookups. An
+// unknown benchmark mode is rejected rather than defaulted, so a typo cannot
+// silently return lump-sum numbers under a timing-matched label.
+func (s *PortfolioService) GetPortfolioSummary(ctx context.Context, includeChangeRates bool, mode BenchmarkMode) (*models.PortfolioSummary, error) {
 	if mode != BenchmarkModeLumpSum && mode != BenchmarkModeTimingMatched {
 		return nil, fmt.Errorf("unknown benchmark mode %q", mode)
-	}
-	if s.priceService == nil {
-		return nil, ErrNoPriceService
 	}
 
 	groups, err := s.groups.ListAll(ctx)
@@ -188,7 +125,7 @@ func (s *PortfolioService) GetPortfolioSummaryWithBenchmarkMode(ctx context.Cont
 			totalStockValue = numeric.Wrap(totalStockValue.Add(valueKRW.Decimal))
 
 			var changeRates map[string]numeric.Decimal
-			if includeChangeRates && s.priceService != nil {
+			if includeChangeRates {
 				changeRates = s.priceService.GetStockChangeRates(
 					ctx, stock.Ticker,
 					[]string{"1y", "6m", "1m", "1d"},
@@ -222,28 +159,18 @@ func (s *PortfolioService) GetPortfolioSummaryWithBenchmarkMode(ctx context.Cont
 	})
 
 	totalCash := numeric.Zero
-	if s.accounts != nil {
-		accs, err := s.accounts.ListAll(ctx)
-		if err == nil {
-			for _, a := range accs {
-				totalCash = numeric.Wrap(totalCash.Add(a.CashBalance.Decimal))
-			}
+	if accs, err := s.accounts.ListAll(ctx); err == nil {
+		for _, a := range accs {
+			totalCash = numeric.Wrap(totalCash.Add(a.CashBalance.Decimal))
 		}
 	}
 
 	totalInvested := numeric.Zero
-	var firstDate *datex.Date
-	var deposits []models.Deposit
-	if s.deposits != nil {
-		deps, err := s.deposits.ListAll(ctx)
-		if err == nil {
-			deposits = deps
-			for _, d := range deps {
-				totalInvested = numeric.Wrap(totalInvested.Add(d.Amount.Decimal))
-			}
-		}
-		firstDate, _ = s.deposits.GetFirstDepositDate(ctx)
+	deposits, _ := s.deposits.ListAll(ctx)
+	for _, d := range deposits {
+		totalInvested = numeric.Wrap(totalInvested.Add(d.Amount.Decimal))
 	}
+	firstDate, _ := s.deposits.GetFirstDepositDate(ctx)
 
 	totalAssets := numeric.Wrap(totalStockValue.Add(totalCash.Decimal))
 
@@ -309,7 +236,7 @@ func (s *PortfolioService) computeTimingMatchedBenchmarkReturns(ctx context.Cont
 	results := make([]models.BenchmarkReturn, 0, len(timingMatchedBenchmarks))
 	for _, b := range timingMatchedBenchmarks {
 		var rate *numeric.Decimal
-		if s.priceService != nil && len(deposits) > 0 {
+		if len(deposits) > 0 {
 			rate = s.timingMatchedReturn(ctx, b.ticker, deposits)
 		}
 		var diff *numeric.Decimal
@@ -383,11 +310,11 @@ func staleBenchmarkPrice(priceDate, depositDate datex.Date) bool {
 
 func (s *PortfolioService) computeBenchmarkReturns(ctx context.Context, portfolioReturn *numeric.Decimal, startDate *datex.Date) []models.BenchmarkReturn {
 	results := make([]models.BenchmarkReturn, 0, len(dashboardBenchmarks))
-	// Benchmark ReturnRate only needs a start date and a price service; the
+	// Benchmark ReturnRate only needs a start date; the
 	// portfolio-vs-benchmark Difference additionally needs the portfolio return.
 	// So show benchmark rates even when portfolioReturn is nil (e.g. deposits net
 	// to zero), just without the diff column.
-	if s.priceService == nil || startDate == nil {
+	if startDate == nil {
 		for _, b := range dashboardBenchmarks {
 			results = append(results, models.BenchmarkReturn{Label: b.label, Ticker: b.ticker})
 		}

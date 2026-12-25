@@ -5,13 +5,8 @@ import (
 	"github.com/kadragon/portfolio-manager/internal/numeric"
 )
 
-// StockHolding pairs a stock with its aggregated quantity across all accounts.
-type StockHolding struct {
-	Stock    Stock
-	Quantity numeric.Decimal
-}
-
-// StockHoldingWithPrice extends StockHolding with price and valuation data.
+// StockHoldingWithPrice is a stock with its quantity across all accounts, its price
+// and its valuation.
 type StockHoldingWithPrice struct {
 	Stock       Stock
 	Quantity    numeric.Decimal
@@ -20,12 +15,6 @@ type StockHoldingWithPrice struct {
 	Name        string
 	ValueKRW    *numeric.Decimal           // nil when exchange rate unavailable
 	ChangeRates map[string]numeric.Decimal // "1y","6m","1m","1d" → pct; a period is absent when no history reaches that far back
-}
-
-// GroupHoldings is a group with its aggregated stock holdings.
-type GroupHoldings struct {
-	Group         Group
-	StockHoldings []StockHolding
 }
 
 // PortfolioSummary aggregates valuation and return-rate data.

@@ -3,7 +3,6 @@ package services_test
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"testing"
 	"time"
 
@@ -24,66 +23,6 @@ func newPortfolioContainer(t *testing.T) *container.Container {
 	return container.NewWithQueries(sqlDB, q)
 }
 
-func TestHasPriceServiceFalse(t *testing.T) {
-	c := newPortfolioContainer(t)
-	ps := services.NewPortfolioService(c.Groups, c.Stocks, c.Holdings, c.Accounts, c.Deposits, nil, nil)
-	if ps.HasPriceService() {
-		t.Error("HasPriceService() with nil priceService should be false")
-	}
-}
-
-func TestHasPriceServiceTrue(t *testing.T) {
-	c := newPortfolioContainer(t)
-	priceService := services.NewPriceService(c.StockPrices)
-	ps := services.NewPortfolioService(c.Groups, c.Stocks, c.Holdings, c.Accounts, c.Deposits, priceService, nil)
-	if !ps.HasPriceService() {
-		t.Error("HasPriceService() with non-nil priceService should be true")
-	}
-}
-
-func TestGetHoldingsByGroupEmpty(t *testing.T) {
-	c := newPortfolioContainer(t)
-	ps := services.NewPortfolioService(c.Groups, c.Stocks, c.Holdings, c.Accounts, c.Deposits, nil, nil)
-	groups, err := ps.GetHoldingsByGroup(context.Background())
-	if err != nil {
-		t.Fatalf("GetHoldingsByGroup: %v", err)
-	}
-	if len(groups) != 0 {
-		t.Errorf("expected empty, got %d groups", len(groups))
-	}
-}
-
-func TestGetHoldingsByGroupWithData(t *testing.T) {
-	c := newPortfolioContainer(t)
-	ctx := context.Background()
-
-	g, _ := c.Groups.Create(ctx, "성장주", 100.0)
-	s, _ := c.Stocks.Create(ctx, "005930", g.ID)
-	acc, _ := c.Accounts.Create(ctx, "내 계좌", numeric.Zero)
-	_, _ = c.Holdings.Create(ctx, acc.ID, s.ID, numeric.FromInt(10))
-
-	ps := services.NewPortfolioService(c.Groups, c.Stocks, c.Holdings, c.Accounts, c.Deposits, nil, nil)
-	groups, err := ps.GetHoldingsByGroup(ctx)
-	if err != nil {
-		t.Fatalf("GetHoldingsByGroup: %v", err)
-	}
-	if len(groups) != 1 {
-		t.Fatalf("expected 1 group, got %d", len(groups))
-	}
-	if groups[0].Group.Name != "성장주" {
-		t.Errorf("group name = %q, want 성장주", groups[0].Group.Name)
-	}
-}
-
-func TestGetPortfolioSummaryNoPriceService(t *testing.T) {
-	c := newPortfolioContainer(t)
-	ps := services.NewPortfolioService(c.Groups, c.Stocks, c.Holdings, c.Accounts, c.Deposits, nil, nil)
-	_, err := ps.GetPortfolioSummary(context.Background(), false)
-	if !errors.Is(err, services.ErrNoPriceService) {
-		t.Errorf("expected ErrNoPriceService, got %v", err)
-	}
-}
-
 func TestGetPortfolioSummaryWithDBPrices(t *testing.T) {
 	c := newPortfolioContainer(t)
 	ctx := context.Background()
@@ -91,7 +30,7 @@ func TestGetPortfolioSummaryWithDBPrices(t *testing.T) {
 	priceService := services.NewPriceService(c.StockPrices)
 	ps := services.NewPortfolioService(c.Groups, c.Stocks, c.Holdings, c.Accounts, c.Deposits, priceService, nil)
 
-	summary, err := ps.GetPortfolioSummary(ctx, false)
+	summary, err := ps.GetPortfolioSummary(ctx, false, services.BenchmarkModeLumpSum)
 	if err != nil {
 		t.Fatalf("GetPortfolioSummary: %v", err)
 	}
@@ -117,7 +56,7 @@ func TestGetPortfolioSummaryWithData(t *testing.T) {
 	priceService := services.NewPriceService(c.StockPrices)
 	ps := services.NewPortfolioService(c.Groups, c.Stocks, c.Holdings, c.Accounts, c.Deposits, priceService, nil)
 
-	summary, err := ps.GetPortfolioSummary(ctx, false)
+	summary, err := ps.GetPortfolioSummary(ctx, false, services.BenchmarkModeLumpSum)
 	if err != nil {
 		t.Fatalf("GetPortfolioSummary with data: %v", err)
 	}
@@ -165,7 +104,7 @@ func TestGetPortfolioSummaryBenchmarkReturns(t *testing.T) {
 	priceService := services.NewPriceService(c.StockPrices).WithTodayProvider(func() time.Time { return today.Time })
 	ps := services.NewPortfolioService(c.Groups, c.Stocks, c.Holdings, c.Accounts, c.Deposits, priceService, nil)
 
-	summary, err := ps.GetPortfolioSummary(ctx, true)
+	summary, err := ps.GetPortfolioSummary(ctx, true, services.BenchmarkModeLumpSum)
 	if err != nil {
 		t.Fatalf("GetPortfolioSummary: %v", err)
 	}
@@ -228,7 +167,7 @@ func TestGetPortfolioSummaryBenchmarkReturnsWithoutPortfolioReturn(t *testing.T)
 	priceService := services.NewPriceService(c.StockPrices).WithTodayProvider(func() time.Time { return today.Time })
 	ps := services.NewPortfolioService(c.Groups, c.Stocks, c.Holdings, c.Accounts, c.Deposits, priceService, nil)
 
-	summary, err := ps.GetPortfolioSummary(ctx, true)
+	summary, err := ps.GetPortfolioSummary(ctx, true, services.BenchmarkModeLumpSum)
 	if err != nil {
 		t.Fatalf("GetPortfolioSummary: %v", err)
 	}
@@ -287,7 +226,7 @@ func TestGetPortfolioSummaryBenchmarkAvailableCountPartial(t *testing.T) {
 	priceService := services.NewPriceService(c.StockPrices).WithTodayProvider(func() time.Time { return today.Time })
 	ps := services.NewPortfolioService(c.Groups, c.Stocks, c.Holdings, c.Accounts, c.Deposits, priceService, nil)
 
-	summary, err := ps.GetPortfolioSummary(ctx, true)
+	summary, err := ps.GetPortfolioSummary(ctx, true, services.BenchmarkModeLumpSum)
 	if err != nil {
 		t.Fatalf("GetPortfolioSummary: %v", err)
 	}
@@ -321,7 +260,7 @@ func TestGetPortfolioSummaryUSDStock(t *testing.T) {
 	priceService := services.NewPriceService(c.StockPrices)
 	ps := services.NewPortfolioService(c.Groups, c.Stocks, c.Holdings, c.Accounts, c.Deposits, priceService, exchangeRate)
 
-	summary, err := ps.GetPortfolioSummary(ctx, false)
+	summary, err := ps.GetPortfolioSummary(ctx, false, services.BenchmarkModeLumpSum)
 	if err != nil {
 		t.Fatalf("GetPortfolioSummary USD: %v", err)
 	}
@@ -358,7 +297,7 @@ func TestGetPortfolioSummaryKRWOnlyNoRateFetch(t *testing.T) {
 	priceService := services.NewPriceService(c.StockPrices)
 	ps := services.NewPortfolioService(c.Groups, c.Stocks, c.Holdings, c.Accounts, c.Deposits, priceService, exchangeRate)
 
-	if _, err := ps.GetPortfolioSummary(ctx, false); err != nil {
+	if _, err := ps.GetPortfolioSummary(ctx, false, services.BenchmarkModeLumpSum); err != nil {
 		t.Fatalf("GetPortfolioSummary KRW-only: %v", err)
 	}
 	if exim.calls != 0 {
@@ -395,7 +334,7 @@ func TestGetPortfolioSummaryUSDFetchesRate(t *testing.T) {
 	priceService := services.NewPriceService(c.StockPrices)
 	ps := services.NewPortfolioService(c.Groups, c.Stocks, c.Holdings, c.Accounts, c.Deposits, priceService, exchangeRate)
 
-	summary, err := ps.GetPortfolioSummary(ctx, false)
+	summary, err := ps.GetPortfolioSummary(ctx, false, services.BenchmarkModeLumpSum)
 	if err != nil {
 		t.Fatalf("GetPortfolioSummary USD: %v", err)
 	}
@@ -449,9 +388,9 @@ func TestGetPortfolioSummaryTimingMatchedBenchmarks(t *testing.T) {
 	priceService := services.NewPriceService(c.StockPrices).WithTodayProvider(func() time.Time { return today.Time })
 	ps := services.NewPortfolioService(c.Groups, c.Stocks, c.Holdings, c.Accounts, c.Deposits, priceService, nil)
 
-	summary, err := ps.GetPortfolioSummaryWithBenchmarkMode(ctx, false, services.BenchmarkModeTimingMatched)
+	summary, err := ps.GetPortfolioSummary(ctx, false, services.BenchmarkModeTimingMatched)
 	if err != nil {
-		t.Fatalf("GetPortfolioSummaryWithBenchmarkMode: %v", err)
+		t.Fatalf("GetPortfolioSummary: %v", err)
 	}
 	if summary.BenchmarkMode != string(services.BenchmarkModeTimingMatched) {
 		t.Errorf("BenchmarkMode = %q, want timing-matched", summary.BenchmarkMode)
@@ -526,9 +465,9 @@ func TestGetPortfolioSummaryTimingMatchedSkipsUnpriceableBenchmark(t *testing.T)
 	priceService := services.NewPriceService(c.StockPrices).WithTodayProvider(func() time.Time { return today.Time })
 	ps := services.NewPortfolioService(c.Groups, c.Stocks, c.Holdings, c.Accounts, c.Deposits, priceService, nil)
 
-	summary, err := ps.GetPortfolioSummaryWithBenchmarkMode(ctx, false, services.BenchmarkModeTimingMatched)
+	summary, err := ps.GetPortfolioSummary(ctx, false, services.BenchmarkModeTimingMatched)
 	if err != nil {
-		t.Fatalf("GetPortfolioSummaryWithBenchmarkMode: %v", err)
+		t.Fatalf("GetPortfolioSummary: %v", err)
 	}
 	if summary.BenchmarkAvailableCount != 1 {
 		t.Errorf("BenchmarkAvailableCount = %d, want 1 (only 360750 covers every deposit)", summary.BenchmarkAvailableCount)
@@ -554,7 +493,7 @@ func TestGetPortfolioSummaryDefaultsToLumpSumMode(t *testing.T) {
 	priceService := services.NewPriceService(c.StockPrices)
 	ps := services.NewPortfolioService(c.Groups, c.Stocks, c.Holdings, c.Accounts, c.Deposits, priceService, nil)
 
-	summary, err := ps.GetPortfolioSummary(ctx, false)
+	summary, err := ps.GetPortfolioSummary(ctx, false, services.BenchmarkModeLumpSum)
 	if err != nil {
 		t.Fatalf("GetPortfolioSummary: %v", err)
 	}
@@ -570,7 +509,7 @@ func TestGetPortfolioSummaryRejectsUnknownBenchmarkMode(t *testing.T) {
 	priceService := services.NewPriceService(c.StockPrices)
 	ps := services.NewPortfolioService(c.Groups, c.Stocks, c.Holdings, c.Accounts, c.Deposits, priceService, nil)
 
-	if _, err := ps.GetPortfolioSummaryWithBenchmarkMode(ctx, false, services.BenchmarkMode("dollar-cost")); err == nil {
+	if _, err := ps.GetPortfolioSummary(ctx, false, services.BenchmarkMode("dollar-cost")); err == nil {
 		t.Fatal("expected error for unknown benchmark mode, got nil")
 	}
 }
@@ -613,9 +552,9 @@ func TestGetPortfolioSummaryTimingMatchedSellsUnitsForNegativeDeposit(t *testing
 	priceService := services.NewPriceService(c.StockPrices).WithTodayProvider(func() time.Time { return today.Time })
 	ps := services.NewPortfolioService(c.Groups, c.Stocks, c.Holdings, c.Accounts, c.Deposits, priceService, nil)
 
-	summary, err := ps.GetPortfolioSummaryWithBenchmarkMode(ctx, false, services.BenchmarkModeTimingMatched)
+	summary, err := ps.GetPortfolioSummary(ctx, false, services.BenchmarkModeTimingMatched)
 	if err != nil {
-		t.Fatalf("GetPortfolioSummaryWithBenchmarkMode: %v", err)
+		t.Fatalf("GetPortfolioSummary: %v", err)
 	}
 	for _, b := range summary.BenchmarkReturns {
 		if b.ReturnRate == nil {
@@ -663,9 +602,9 @@ func TestGetPortfolioSummaryTimingMatchedRejectsStaleDepositPrice(t *testing.T) 
 	priceService := services.NewPriceService(c.StockPrices).WithTodayProvider(func() time.Time { return today.Time })
 	ps := services.NewPortfolioService(c.Groups, c.Stocks, c.Holdings, c.Accounts, c.Deposits, priceService, nil)
 
-	summary, err := ps.GetPortfolioSummaryWithBenchmarkMode(ctx, false, services.BenchmarkModeTimingMatched)
+	summary, err := ps.GetPortfolioSummary(ctx, false, services.BenchmarkModeTimingMatched)
 	if err != nil {
-		t.Fatalf("GetPortfolioSummaryWithBenchmarkMode: %v", err)
+		t.Fatalf("GetPortfolioSummary: %v", err)
 	}
 	if summary.BenchmarkAvailableCount != 0 {
 		t.Errorf("BenchmarkAvailableCount = %d, want 0 (every deposit price is stale)", summary.BenchmarkAvailableCount)
