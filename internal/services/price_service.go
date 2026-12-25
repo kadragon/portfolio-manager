@@ -36,35 +36,14 @@ func (s *PriceService) WithTodayProvider(fn func() time.Time) *PriceService {
 	return s
 }
 
-// GetStockPrice returns (price, currency, name) for ticker from DB.
-// Returns today's price if available, otherwise the most recent cached price; the
-// stored close of the session a quote was saved in replaces it (closeOfQuotedSession).
-// Returns zero when no data exists.
+// GetStockPrice returns (price, currency, name) of ticker's current price, which is
+// what LatestPrice finds. Returns zero when that is absent or not positive.
 func (s *PriceService) GetStockPrice(ctx context.Context, ticker string) (numeric.Decimal, string, string) {
-	today := datex.FromTime(s.todayProvider())
-	if sp := s.loadCached(ctx, ticker, today); sp != nil {
-		return sp.Price, sp.Currency, sp.Name
+	sp, _ := s.LatestPrice(ctx, ticker)
+	if sp == nil || !sp.Price.IsPositive() {
+		return numeric.Zero, "KRW", ""
 	}
-	return numeric.Zero, "KRW", ""
-}
-
-// loadCached returns today's price or, if absent, the most-recent stored price (stale fallback).
-// Use getExact when the fallback would give misleading results (e.g. change-rate history).
-func (s *PriceService) loadCached(ctx context.Context, ticker string, date datex.Date) *models.StockPrice {
-	if s.stockPrices == nil {
-		return nil
-	}
-	sp, _ := s.stockPrices.GetByTickerAndDate(ctx, ticker, date)
-	if sp != nil && sp.Price.IsPositive() {
-		sp, _ = s.closeOfQuotedSession(ctx, sp)
-		return sp
-	}
-	// Fall back to most-recent available price (handles weekends and holidays).
-	sp, _ = s.LatestPrice(ctx, ticker)
-	if sp != nil && sp.Price.IsPositive() {
-		return sp
-	}
-	return nil
+	return sp.Price, sp.Currency, sp.Name
 }
 
 // LatestPrice returns the most recent price stored for ticker up to today, or nil
@@ -102,15 +81,12 @@ func (s *PriceService) closeOfQuotedSession(ctx context.Context, sp *models.Stoc
 }
 
 // getOnOrBefore returns the most recent stored close at or before the given date,
-// or nil. Unlike loadCached it never jumps forward to the latest price, so a
+// or nil. Unlike LatestPrice it never jumps forward to the latest price, so a
 // non-business target date resolves to the nearest prior trading day rather than
 // today's value — correct for historical change-rate lookups. A quote that no real
 // close replaced is passed over as if it were absent (see isProvisionalQuote), and
-// today's own quote is read as loadCached reads it, so both sides of a rate agree.
+// today's own quote is read as LatestPrice reads it, so both sides of a rate agree.
 func (s *PriceService) getOnOrBefore(ctx context.Context, ticker string, date datex.Date) *models.StockPrice {
-	if s.stockPrices == nil {
-		return nil
-	}
 	now := s.todayProvider()
 	for {
 		sp, _ := s.stockPrices.GetOnOrBeforeDate(ctx, ticker, date)
@@ -132,10 +108,6 @@ func (s *PriceService) getOnOrBefore(ctx context.Context, ticker string, date da
 // distinct from the nil returned when no current price is available or no valid
 // periods were requested, so callers must not read nil as "no data".
 func (s *PriceService) GetStockChangeRates(ctx context.Context, ticker string, periods []string) map[string]numeric.Decimal {
-	if s.stockPrices == nil {
-		return nil
-	}
-
 	normalized := make([]string, 0, len(periods))
 	seen := map[string]bool{}
 	for _, p := range periods {
@@ -184,7 +156,7 @@ func (s *PriceService) GetStockChangeRates(ctx context.Context, ticker string, p
 // at or before startDate to the current cached price, or nil when that close is
 // too old to stand for startDate.
 func (s *PriceService) GetStockChangeSince(ctx context.Context, ticker string, startDate datex.Date) *numeric.Decimal {
-	if s.stockPrices == nil || startDate.Time.IsZero() {
+	if startDate.Time.IsZero() {
 		return nil
 	}
 	currentPrice, _, _ := s.GetStockPrice(ctx, ticker)
