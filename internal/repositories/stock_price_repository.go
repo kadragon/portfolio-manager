@@ -126,7 +126,21 @@ func (r *StockPriceRepository) Save(
 	name string,
 	exchange sql.NullString,
 ) (models.StockPrice, error) {
-	now := ktime.Now()
+	return r.SaveAt(ctx, ticker, priceDate, price, currency, name, exchange, ktime.Now())
+}
+
+// SaveAt is Save with an explicit updated_at, which decides whether the row stands
+// as a confirmed close (see services.ManualCloseSavedAt).
+func (r *StockPriceRepository) SaveAt(
+	ctx context.Context,
+	ticker string,
+	priceDate datex.Date,
+	price numeric.Decimal,
+	currency string,
+	name string,
+	exchange sql.NullString,
+	updatedAt ktime.Time,
+) (models.StockPrice, error) {
 	row, err := r.q.UpsertStockPrice(ctx, sqlc.UpsertStockPriceParams{
 		ID:        uuidx.New(),
 		Ticker:    ticker,
@@ -135,8 +149,8 @@ func (r *StockPriceRepository) Save(
 		Name:      name,
 		Exchange:  exchange,
 		PriceDate: priceDate,
-		CreatedAt: now,
-		UpdatedAt: now,
+		CreatedAt: ktime.Now(),
+		UpdatedAt: updatedAt,
 	})
 	if err != nil {
 		return models.StockPrice{}, err

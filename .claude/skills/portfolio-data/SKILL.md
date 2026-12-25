@@ -91,7 +91,9 @@ without re-reading the full collection. Never guess or fabricate a UUID.
   gives you instead of post-processing the JSON.
 - `price set` corrects one cached daily close. For a new `(ticker,date)` row, `-currency` and
   `-name` are required; when updating an existing row, omitted metadata is preserved. A `-date`
-  after today (KST) is rejected.
+  after today (KST) is rejected. A price entered after that day's regular session ended (15:30
+  KST, or 16:00 New York) counts as its confirmed close and `price-sync` keeps it; `UpdatedAt` may
+  then read some hours ahead. One entered earlier is an intraday price that a later sync replaces.
 - `price repair` lists closes stored under dates the ticker's market did not trade on (left by
   syncs before #227 was fixed). It calls KIS for every ticker with stored history and is a dry run:
   `corrupt` holds the rows to delete, `undetermined` the rows the broker data could not settle,

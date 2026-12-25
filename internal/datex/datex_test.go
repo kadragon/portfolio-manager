@@ -81,9 +81,10 @@ func TestParseDate(t *testing.T) {
 	if d.ISO() != "2026-01-03" {
 		t.Errorf("ParseDate = %q, want 2026-01-03", d.ISO())
 	}
-	_, err = ParseDate("not-a-date")
-	if err == nil {
-		t.Error("ParseDate(invalid) should return error")
+	for _, s := range []string{"not-a-date", "", "2026-01-201", "2026-01-20 10:00:00", "2026-1-3", "2026-02-30"} {
+		if d, err := ParseDate(s); err == nil {
+			t.Errorf("ParseDate(%q) = %s, want an error", s, d.ISO())
+		}
 	}
 }
 

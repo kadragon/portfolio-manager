@@ -49,12 +49,36 @@ func isProvisionalQuote(sp *models.StockPrice, now time.Time) bool {
 	if sp.PriceDate.ISO() >= datex.FromTime(now).ISO() {
 		return false
 	}
+	return sp.UpdatedAt.Before(confirmedFrom(sp.Currency, sp.PriceDate))
+}
+
+// confirmedFrom returns the time from which a price saved for date is its close.
+func confirmedFrom(currency string, date datex.Date) time.Time {
 	closedHour := sessionsClosedHour
-	if sp.Currency == "KRW" {
+	if currency == "KRW" {
 		closedHour = 0
 	}
-	y, m, d := prevBizDay(sp.PriceDate.Time).Date()
-	return sp.UpdatedAt.Before(time.Date(y, m, d+1, closedHour, 0, 0, 0, ktime.KST))
+	y, m, d := prevBizDay(date.Time).Date()
+	return time.Date(y, m, d+1, closedHour, 0, 0, 0, ktime.KST)
+}
+
+// ManualCloseSavedAt returns the updated_at for a price the user enters for date at
+// now. A broker quote counts as a close only from confirmedFrom on, but what the user
+// enters once the regular session has ended (15:30 in Seoul, 16:00 in New York) is
+// the close already, so it is stamped past that time, which may lie some hours ahead.
+// The time since the session's end is added so that two entries do not share a stamp:
+// DeleteUnchanged relies on that to notice an edit.
+func ManualCloseSavedAt(currency string, date datex.Date, now time.Time) time.Time {
+	y, m, d := prevBizDay(date.Time).Date()
+	sessionEnd := time.Date(y, m, d, 16, 0, 0, 0, ktime.NewYork)
+	if currency == "KRW" {
+		sessionEnd = time.Date(y, m, d, 15, 30, 0, 0, ktime.KST)
+	}
+	confirmed := confirmedFrom(currency, date)
+	if now.Before(sessionEnd) || !now.Before(confirmed) {
+		return now
+	}
+	return confirmed.Add(now.Sub(sessionEnd))
 }
 
 // standsAsClose reports whether a cached row can be used as a historical close
@@ -120,7 +144,8 @@ func (s *PriceSyncService) SyncOnce(ctx context.Context) (SyncResult, error) {
 		return result, fmt.Errorf("list stocks: %w", err)
 	}
 
-	today := datex.FromTime(s.now())
+	started := s.now()
+	today := datex.FromTime(started)
 	baseDates := s.syncHistoricalDates(today)
 	depositDates, err := s.benchmarkDepositDates(ctx, today)
 	if err != nil {
@@ -155,7 +180,13 @@ func (s *PriceSyncService) SyncOnce(ctx context.Context) (SyncResult, error) {
 		if quote.Exchange != "" {
 			exc = sql.NullString{String: models.ShortExchangeCode(quote.Exchange), Valid: true}
 		}
-		if _, err := s.stockPrices.Save(ctx, target.ticker, today, price, quote.Currency, quote.Name, exc); err != nil {
+		// Only ManualCloseSavedAt stamps a row ahead of the clock and past the time that
+		// confirms it: today's close is already entered by hand, and the quote must not
+		// replace it. A row merely saved since this pass started is not that far ahead.
+		cached, _ := s.stockPrices.GetByTickerAndDate(ctx, target.ticker, today)
+		if cached != nil && cached.UpdatedAt.After(started) && !cached.UpdatedAt.Before(confirmedFrom(cached.Currency, today)) {
+			log.Printf("price sync: %s: kept today's close entered by hand", target.ticker)
+		} else if _, err := s.stockPrices.Save(ctx, target.ticker, today, price, quote.Currency, quote.Name, exc); err != nil {
 			log.Printf("price sync: save %s: %v", target.ticker, err)
 			result.UnsavedPrices++
 		}

@@ -28,13 +28,14 @@ func FromTime(t time.Time) Date {
 	return Date{time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, ktime.KST)}
 }
 
-// ParseDate parses an ISO "YYYY-MM-DD" string.
+// ParseDate parses a string that is exactly an ISO "YYYY-MM-DD" date. Scan is the
+// lenient reader, for stored datetimes.
 func ParseDate(s string) (Date, error) {
-	var d Date
-	if err := d.parse(s); err != nil {
-		return Date{}, err
+	parsed, err := time.ParseInLocation(layout, s, ktime.KST)
+	if err != nil {
+		return Date{}, fmt.Errorf("datex: cannot parse date %q: %w", s, err)
 	}
-	return d, nil
+	return Date{parsed}, nil
 }
 
 // ISO returns the "YYYY-MM-DD" representation.
@@ -63,6 +64,7 @@ func (d *Date) Scan(src any) error {
 	}
 }
 
+// parse reads a stored value; an empty one is the zero Date.
 func (d *Date) parse(s string) error {
 	if s == "" {
 		d.Time = time.Time{}
@@ -72,11 +74,11 @@ func (d *Date) parse(s string) error {
 	if len(s) > len(layout) {
 		s = s[:len(layout)]
 	}
-	parsed, err := time.ParseInLocation(layout, s, ktime.KST)
+	parsed, err := ParseDate(s)
 	if err != nil {
-		return fmt.Errorf("datex: cannot parse date %q: %w", s, err)
+		return err
 	}
-	d.Time = parsed
+	*d = parsed
 	return nil
 }
 
