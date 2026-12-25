@@ -81,21 +81,9 @@ func runAccount(ctx context.Context, c *container.Container, args []string) erro
 }
 
 func accountGet(ctx context.Context, c *container.Container, args []string) error {
-	fs := flag.NewFlagSet("pm account get", flag.ExitOnError)
-	idRaw := fs.String("id", "", "account id (required)")
-	if err := parseFlags(fs, args); err != nil {
+	_, account, err := loadByIDFlag(ctx, "account", "get", args, c.Accounts.GetByID)
+	if err != nil {
 		return err
-	}
-	id, err := uuidx.Parse(*idRaw)
-	if err != nil {
-		return fmt.Errorf("invalid -id: %w", err)
-	}
-	account, err := c.Accounts.GetByID(ctx, id)
-	if err != nil {
-		return fmt.Errorf("get account: %w", err)
-	}
-	if account == nil {
-		return fmt.Errorf("account %s not found", *idRaw)
 	}
 	return printJSON(toAccountOutput(*account))
 }
@@ -149,16 +137,9 @@ func accountUpdate(ctx context.Context, c *container.Container, args []string) e
 	seen := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { seen[f.Name] = true })
 
-	id, err := uuidx.Parse(*idRaw)
+	_, existing, err := loadByID(ctx, "account", *idRaw, c.Accounts.GetByID)
 	if err != nil {
-		return fmt.Errorf("invalid -id: %w", err)
-	}
-	existing, err := c.Accounts.GetByID(ctx, id)
-	if err != nil {
-		return fmt.Errorf("get account: %w", err)
-	}
-	if existing == nil {
-		return fmt.Errorf("account %s not found", *idRaw)
+		return err
 	}
 
 	next := *existing
@@ -228,26 +209,7 @@ func parseNullableInt64Flag(name, raw string) (*int64, error) {
 }
 
 func accountDelete(ctx context.Context, c *container.Container, args []string) error {
-	fs := flag.NewFlagSet("pm account delete", flag.ExitOnError)
-	idRaw := fs.String("id", "", "account id (required)")
-	if err := parseFlags(fs, args); err != nil {
-		return err
-	}
-	id, err := uuidx.Parse(*idRaw)
-	if err != nil {
-		return fmt.Errorf("invalid -id: %w", err)
-	}
-	existing, err := c.Accounts.GetByID(ctx, id)
-	if err != nil {
-		return fmt.Errorf("get account: %w", err)
-	}
-	if existing == nil {
-		return fmt.Errorf("account %s not found", *idRaw)
-	}
-	if err := c.Accounts.DeleteWithHoldings(ctx, id); err != nil {
-		return fmt.Errorf("delete account: %w", err)
-	}
-	return printJSON(map[string]string{"status": "deleted", "id": id.String()})
+	return deleteByID(ctx, "account", args, c.Accounts.GetByID, c.Accounts.DeleteWithHoldings)
 }
 
 func accountSetCash(ctx context.Context, c *container.Container, args []string) error {
@@ -257,16 +219,9 @@ func accountSetCash(ctx context.Context, c *container.Container, args []string) 
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
-	id, err := uuidx.Parse(*idRaw)
+	id, existing, err := loadByID(ctx, "account", *idRaw, c.Accounts.GetByID)
 	if err != nil {
-		return fmt.Errorf("invalid -id: %w", err)
-	}
-	existing, err := c.Accounts.GetByID(ctx, id)
-	if err != nil {
-		return fmt.Errorf("get account: %w", err)
-	}
-	if existing == nil {
-		return fmt.Errorf("account %s not found", *idRaw)
+		return err
 	}
 	d, err := numeric.FromString(*cash)
 	if err != nil {

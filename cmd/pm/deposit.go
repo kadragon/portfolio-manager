@@ -10,7 +10,6 @@ import (
 	"github.com/kadragon/portfolio-manager/internal/container"
 	"github.com/kadragon/portfolio-manager/internal/datex"
 	"github.com/kadragon/portfolio-manager/internal/numeric"
-	"github.com/kadragon/portfolio-manager/internal/uuidx"
 )
 
 func runDeposit(ctx context.Context, c *container.Container, args []string) error {
@@ -35,21 +34,9 @@ func runDeposit(ctx context.Context, c *container.Container, args []string) erro
 }
 
 func depositGet(ctx context.Context, c *container.Container, args []string) error {
-	fs := flag.NewFlagSet("pm deposit get", flag.ExitOnError)
-	idRaw := fs.String("id", "", "deposit id (required)")
-	if err := parseFlags(fs, args); err != nil {
+	_, deposit, err := loadByIDFlag(ctx, "deposit", "get", args, c.Deposits.GetByID)
+	if err != nil {
 		return err
-	}
-	id, err := uuidx.Parse(*idRaw)
-	if err != nil {
-		return fmt.Errorf("invalid -id: %w", err)
-	}
-	deposit, err := c.Deposits.GetByID(ctx, id)
-	if err != nil {
-		return fmt.Errorf("get deposit: %w", err)
-	}
-	if deposit == nil {
-		return fmt.Errorf("deposit %s not found", *idRaw)
 	}
 	return printJSON(deposit)
 }
@@ -136,16 +123,9 @@ func depositUpdate(ctx context.Context, c *container.Container, args []string) e
 	seen := map[string]bool{}
 	fs.Visit(func(f *flag.Flag) { seen[f.Name] = true })
 
-	id, err := uuidx.Parse(*idRaw)
+	id, existing, err := loadByID(ctx, "deposit", *idRaw, c.Deposits.GetByID)
 	if err != nil {
-		return fmt.Errorf("invalid -id: %w", err)
-	}
-	existing, err := c.Deposits.GetByID(ctx, id)
-	if err != nil {
-		return fmt.Errorf("get deposit: %w", err)
-	}
-	if existing == nil {
-		return fmt.Errorf("deposit %s not found", *idRaw)
+		return err
 	}
 
 	amount := existing.Amount
@@ -190,24 +170,5 @@ func depositUpdate(ctx context.Context, c *container.Container, args []string) e
 }
 
 func depositDelete(ctx context.Context, c *container.Container, args []string) error {
-	fs := flag.NewFlagSet("pm deposit delete", flag.ExitOnError)
-	idRaw := fs.String("id", "", "deposit id (required)")
-	if err := parseFlags(fs, args); err != nil {
-		return err
-	}
-	id, err := uuidx.Parse(*idRaw)
-	if err != nil {
-		return fmt.Errorf("invalid -id: %w", err)
-	}
-	existing, err := c.Deposits.GetByID(ctx, id)
-	if err != nil {
-		return fmt.Errorf("get deposit: %w", err)
-	}
-	if existing == nil {
-		return fmt.Errorf("deposit %s not found", *idRaw)
-	}
-	if err := c.Deposits.Delete(ctx, id); err != nil {
-		return fmt.Errorf("delete deposit: %w", err)
-	}
-	return printJSON(map[string]string{"status": "deleted", "id": id.String()})
+	return deleteByID(ctx, "deposit", args, c.Deposits.GetByID, c.Deposits.Delete)
 }

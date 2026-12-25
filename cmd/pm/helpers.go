@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"strings"
 
@@ -55,4 +56,54 @@ func resolveGroupRef(ctx context.Context, c *container.Container, ref string) (m
 		}
 	}
 	return models.Group{}, fmt.Errorf("no group matches %q", ref)
+}
+
+// loadByID parses the value of an -id flag and reads that row with get, which
+// returns nil for an absent row. kind names the row in errors.
+func loadByID[T any](
+	ctx context.Context, kind, rawID string,
+	get func(context.Context, uuidx.UUID) (*T, error),
+) (uuidx.UUID, *T, error) {
+	id, err := uuidx.Parse(rawID)
+	if err != nil {
+		return uuidx.UUID{}, nil, fmt.Errorf("invalid -id: %w", err)
+	}
+	row, err := get(ctx, id)
+	if err != nil {
+		return uuidx.UUID{}, nil, fmt.Errorf("get %s: %w", kind, err)
+	}
+	if row == nil {
+		return uuidx.UUID{}, nil, fmt.Errorf("%s %s not found", kind, rawID)
+	}
+	return id, row, nil
+}
+
+// loadByIDFlag is loadByID for a verb whose only flag is -id.
+func loadByIDFlag[T any](
+	ctx context.Context, kind, verb string, args []string,
+	get func(context.Context, uuidx.UUID) (*T, error),
+) (uuidx.UUID, *T, error) {
+	fs := flag.NewFlagSet("pm "+kind+" "+verb, flag.ExitOnError)
+	idRaw := fs.String("id", "", kind+" id (required)")
+	if err := parseFlags(fs, args); err != nil {
+		return uuidx.UUID{}, nil, err
+	}
+	return loadByID(ctx, kind, *idRaw, get)
+}
+
+// deleteByID runs a "delete -id" verb: a missing row is an error, a removed one is
+// reported on stdout.
+func deleteByID[T any](
+	ctx context.Context, kind string, args []string,
+	get func(context.Context, uuidx.UUID) (*T, error),
+	remove func(context.Context, uuidx.UUID) error,
+) error {
+	id, _, err := loadByIDFlag(ctx, kind, "delete", args, get)
+	if err != nil {
+		return err
+	}
+	if err := remove(ctx, id); err != nil {
+		return fmt.Errorf("delete %s: %w", kind, err)
+	}
+	return printJSON(map[string]string{"status": "deleted", "id": id.String()})
 }

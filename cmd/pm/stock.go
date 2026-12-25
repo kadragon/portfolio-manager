@@ -36,21 +36,9 @@ func runStock(ctx context.Context, c *container.Container, args []string) error 
 }
 
 func stockGet(ctx context.Context, c *container.Container, args []string) error {
-	fs := flag.NewFlagSet("pm stock get", flag.ExitOnError)
-	idRaw := fs.String("id", "", "stock id (required)")
-	if err := parseFlags(fs, args); err != nil {
+	_, stock, err := loadByIDFlag(ctx, "stock", "get", args, c.Stocks.GetByID)
+	if err != nil {
 		return err
-	}
-	id, err := uuidx.Parse(*idRaw)
-	if err != nil {
-		return fmt.Errorf("invalid -id: %w", err)
-	}
-	stock, err := c.Stocks.GetByID(ctx, id)
-	if err != nil {
-		return fmt.Errorf("get stock: %w", err)
-	}
-	if stock == nil {
-		return fmt.Errorf("stock %s not found", *idRaw)
 	}
 	return printJSON(stock)
 }
@@ -202,24 +190,5 @@ func stockMove(ctx context.Context, c *container.Container, args []string) error
 }
 
 func stockDelete(ctx context.Context, c *container.Container, args []string) error {
-	fs := flag.NewFlagSet("pm stock delete", flag.ExitOnError)
-	idRaw := fs.String("id", "", "stock id (required)")
-	if err := parseFlags(fs, args); err != nil {
-		return err
-	}
-	id, err := uuidx.Parse(*idRaw)
-	if err != nil {
-		return fmt.Errorf("invalid -id: %w", err)
-	}
-	existing, err := c.Stocks.GetByID(ctx, id)
-	if err != nil {
-		return fmt.Errorf("get stock: %w", err)
-	}
-	if existing == nil {
-		return fmt.Errorf("stock %s not found", *idRaw)
-	}
-	if err := c.Stocks.Delete(ctx, id); err != nil {
-		return fmt.Errorf("delete stock: %w", err)
-	}
-	return printJSON(map[string]string{"status": "deleted", "id": id.String()})
+	return deleteByID(ctx, "stock", args, c.Stocks.GetByID, c.Stocks.Delete)
 }
