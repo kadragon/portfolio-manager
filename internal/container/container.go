@@ -32,6 +32,7 @@ type Container struct {
 	Holdings            *repositories.HoldingRepository
 	Deposits            *repositories.DepositRepository
 	StockPrices         *repositories.StockPriceRepository
+	Prices              *services.PriceService
 	Portfolio           *services.PortfolioService
 	AccountSync         *services.KisAccountSyncService           // nil if KIS not configured; key-1 service
 	AccountSyncByKeyID  map[int64]*services.KisAccountSyncService // keyed by kis_api_key_id
@@ -190,6 +191,7 @@ func newWithQueries(sqlDB *sql.DB, q *sqlc.Queries, setupKIS bool) *Container {
 		Holdings:            holdings,
 		Deposits:            deposits,
 		StockPrices:         stockPrices,
+		Prices:              priceService,
 		Portfolio:           portfolio,
 		AccountSync:         accountSync,
 		AccountSyncByKeyID:  accountSyncByKeyID,

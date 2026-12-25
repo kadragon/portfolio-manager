@@ -162,3 +162,94 @@ func TestWeekendIntradayQuoteDoesNotStandAsClose(t *testing.T) {
 		t.Errorf("1d = %v (present %v), want 25.0 from Friday's close", rate, ok)
 	}
 }
+
+// A US quote saved between KST midnight and New York's close is dated one day after
+// the session it belongs to. Once that session's close is stored it is the current
+// price, whichever date the row carries (#249).
+func TestCurrentPriceUsesCloseOfQuotedSession(t *testing.T) {
+	friday := datex.New(2026, time.February, 13)
+	saturday := datex.New(2026, time.February, 14)
+	sunday := datex.New(2026, time.February, 15)
+	tuesday := datex.New(2026, time.February, 17)
+	wednesday := datex.New(2026, time.February, 18)
+	thursday := datex.New(2026, time.February, 19)
+	cases := []struct {
+		name       string
+		currency   string
+		quoteDate  datex.Date
+		quotedAt   time.Duration // after KST midnight of quoteDate
+		closeDate  datex.Date    // zero: no close stored
+		closeSaved time.Time
+		today      datex.Date
+		want       string
+	}{
+		{"Friday close backfilled, read on Sunday", "USD", saturday, time.Hour, friday, sunday.Add(9 * time.Hour), sunday, "80"},
+		{"Friday close backfilled, read the same Saturday", "USD", saturday, time.Hour, friday, saturday.Add(9 * time.Hour), saturday, "80"},
+		{"weekday session", "USD", wednesday, time.Hour, tuesday, wednesday.Add(9 * time.Hour), thursday, "80"},
+		{"no close stored", "USD", saturday, time.Hour, datex.Date{}, time.Time{}, sunday, "50"},
+		{"only an older session's close stored", "USD", wednesday, time.Hour, friday, wednesday.Add(9 * time.Hour), thursday, "50"},
+		{"session row is intraday too", "USD", saturday, time.Hour, friday, saturday.Add(time.Hour), sunday, "50"},
+		{"quote saved during its own date's session", "USD", wednesday, 23*time.Hour + 50*time.Minute, tuesday, wednesday.Add(9 * time.Hour), thursday, "50"},
+		{"KRW quote saved after midnight", "KRW", wednesday, time.Hour, tuesday, wednesday.Add(9 * time.Hour), thursday, "50"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			sqlDB, repo, _, _, _ := newSyncReposWithDB(t)
+			save := func(d datex.Date, price int64, savedAt time.Time) {
+				t.Helper()
+				if _, err := repo.Save(ctx, "SPY", d, numeric.FromInt(price), tc.currency, "", sql.NullString{}); err != nil {
+					t.Fatalf("save %s: %v", d.ISO(), err)
+				}
+				if _, err := sqlDB.ExecContext(ctx, "UPDATE stock_prices SET updated_at = ? WHERE price_date = ?",
+					ktime.New(savedAt), d); err != nil {
+					t.Fatalf("backdate %s: %v", d.ISO(), err)
+				}
+			}
+			save(tc.quoteDate, 50, tc.quoteDate.Add(tc.quotedAt))
+			if !tc.closeDate.Time.IsZero() {
+				save(tc.closeDate, 80, tc.closeSaved)
+			}
+			svc := services.NewPriceService(repo).WithTodayProvider(func() time.Time { return tc.today.Add(10 * time.Hour) })
+			if price, _, _ := svc.GetStockPrice(ctx, "SPY"); price.String() != tc.want {
+				t.Errorf("current price = %s, want %s", price, tc.want)
+			}
+			if tc.closeDate.ISO() == friday.ISO() && tc.want == "80" {
+				if rate, ok := svc.GetStockChangeRates(ctx, "SPY", []string{"1d"})["1d"]; !ok || !rate.IsZero() {
+					t.Errorf("1d = %v (present %v), want 0", rate, ok)
+				}
+			}
+		})
+	}
+}
+
+// A deposit made today is priced by the same rule as the current price, so its
+// benchmark starts at 0% rather than at the gap between the quote and the close.
+func TestBenchmarksPriceTodaysDepositAtQuotedSessionClose(t *testing.T) {
+	ctx := context.Background()
+	sqlDB, repo, _, _, _ := newSyncReposWithDB(t)
+	today := datex.New(2026, time.February, 18) // Wednesday
+	for _, row := range []struct {
+		date    datex.Date
+		price   int64
+		savedAt time.Time
+	}{
+		{today, 50, today.Add(time.Hour)},
+		{datex.New(2026, time.February, 17), 80, today.Add(9 * time.Hour)},
+	} {
+		if _, err := repo.Save(ctx, "SPY", row.date, numeric.FromInt(row.price), "USD", "", sql.NullString{}); err != nil {
+			t.Fatalf("save %s: %v", row.date.ISO(), err)
+		}
+		if _, err := sqlDB.ExecContext(ctx, "UPDATE stock_prices SET updated_at = ? WHERE price_date = ?",
+			ktime.New(row.savedAt), row.date); err != nil {
+			t.Fatalf("backdate %s: %v", row.date.ISO(), err)
+		}
+	}
+	svc := services.NewPriceService(repo).WithTodayProvider(func() time.Time { return today.Add(10 * time.Hour) })
+	if rate := svc.GetStockChangeSince(ctx, "SPY", today); rate == nil || !rate.IsZero() {
+		t.Errorf("change since today's deposit = %v, want 0", rate)
+	}
+	if price, _ := svc.GetPriceOnOrBefore(ctx, "SPY", today); price == nil || price.String() != "80" {
+		t.Errorf("today's deposit priced at %v, want 80", price)
+	}
+}

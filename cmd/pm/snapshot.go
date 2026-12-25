@@ -168,7 +168,7 @@ func buildSnapshot(ctx context.Context, c *container.Container, fx float64, stal
 		value := decimal.Zero
 
 		if !priced[stock.Ticker] {
-			p, perr := c.StockPrices.GetLatestByTicker(ctx, stock.Ticker)
+			p, perr := c.Prices.LatestPrice(ctx, stock.Ticker)
 			if perr != nil {
 				return snapshotOutput{}, fmt.Errorf("latest price %s: %w", stock.Ticker, perr)
 			}

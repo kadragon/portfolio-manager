@@ -337,3 +337,46 @@ func TestBuildSnapshotGroupOrderDeterministicForEqualValues(t *testing.T) {
 		t.Errorf("equal-value groups not name-ordered: %v", got)
 	}
 }
+
+// The snapshot values a US holding at the stored close of the session its latest
+// quote was saved during, as the dashboard does (#249).
+func TestBuildSnapshotUsesCloseOfQuotedSession(t *testing.T) {
+	c := newSnapshotContainer(t)
+	ctx := context.Background()
+	group, err := c.Groups.Create(ctx, "해외", 100)
+	if err != nil {
+		t.Fatalf("group: %v", err)
+	}
+	acc, err := c.Accounts.Create(ctx, "ISA", mustDec(t, "0"))
+	if err != nil {
+		t.Fatalf("account: %v", err)
+	}
+	stock, err := c.Stocks.Create(ctx, "SPY", group.ID)
+	if err != nil {
+		t.Fatalf("stock: %v", err)
+	}
+	if _, err := c.Holdings.Create(ctx, acc.ID, stock.ID, mustDec(t, "1")); err != nil {
+		t.Fatalf("holding: %v", err)
+	}
+	wednesday := datex.New(2026, time.February, 18)
+	save := func(d datex.Date, price string, savedAt time.Time) {
+		t.Helper()
+		if _, err := c.StockPrices.Save(ctx, "SPY", d, mustDec(t, price), "USD", "", sql.NullString{}); err != nil {
+			t.Fatalf("save %s: %v", d.ISO(), err)
+		}
+		if _, err := c.DB.ExecContext(ctx, "UPDATE stock_prices SET updated_at = ? WHERE price_date = ?",
+			ktime.New(savedAt), d); err != nil {
+			t.Fatalf("backdate %s: %v", d.ISO(), err)
+		}
+	}
+	save(wednesday, "50", wednesday.Add(time.Hour))
+	save(datex.New(2026, time.February, 17), "80", wednesday.Add(9*time.Hour))
+
+	out, err := buildSnapshot(ctx, c, 1000, 7)
+	if err != nil {
+		t.Fatalf("buildSnapshot: %v", err)
+	}
+	if got := out.Accounts[0].Holdings[0].Price; got != 80 {
+		t.Errorf("price = %v, want Tuesday's close 80", got)
+	}
+}
