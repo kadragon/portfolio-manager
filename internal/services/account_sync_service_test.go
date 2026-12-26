@@ -2,8 +2,10 @@ package services_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -520,18 +522,40 @@ func TestSyncAccount_DeduplicateHoldings(t *testing.T) {
 			{ID: h2ID, AccountID: account.ID, StockID: stockID, Quantity: mustDecimal("3")},
 		},
 	}
-	svc := makeSyncSvc(bc, &mockSyncAccountRepo{}, hlds, stocks, &mockSyncGroupRepo{})
+	logPath := filepath.Join(t.TempDir(), "sync.log")
+	svc := services.NewKisAccountSyncService(&mockSyncAccountRepo{}, hlds, stocks, &mockSyncGroupRepo{}, bc, logPath)
 
-	_, err := svc.SyncAccount(context.Background(), account, "12345678", "01", false)
+	result, err := svc.SyncAccount(context.Background(), account, "12345678", "01", false)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	// h1 should be updated to 8; h2 should be deleted
-	if len(hlds.updated) != 1 || hlds.updated[0].id != h1ID {
+	if len(hlds.updated) != 1 || hlds.updated[0].id != h1ID || !hlds.updated[0].quantity.Equal(mustDecimal("8").Decimal) {
 		t.Errorf("want h1 updated, updated=%v", hlds.updated)
 	}
 	if len(hlds.deleted) != 1 || hlds.deleted[0] != h2ID {
 		t.Errorf("want h2 deleted, deleted=%v", hlds.deleted)
+	}
+	// Reporting only the primary update would imply a gain of three shares.
+	changes := result.HoldingChanges
+	if len(changes) != 2 || changes[0].Action != "updated" || changes[1].Action != "deleted" ||
+		changes[1].Ticker != "005930" || changes[1].OldQuantity == nil ||
+		!changes[1].OldQuantity.Equal(mustDecimal("3").Decimal) || changes[1].NewQuantity != nil {
+		t.Fatalf("want update and deletion of 3 shares, got %+v", changes)
+	}
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var event struct {
+		Changes []map[string]string `json:"holding_changes"`
+	}
+	if err := json.Unmarshal(data, &event); err != nil {
+		t.Fatal(err)
+	}
+	if len(event.Changes) != 2 || event.Changes[1]["action"] != "deleted" ||
+		event.Changes[1]["ticker"] != "005930" || event.Changes[1]["old_quantity"] != "3" {
+		t.Errorf("missing duplicate deletion in sync log: %s", data)
 	}
 }
 
