@@ -3,9 +3,12 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -429,5 +432,22 @@ func TestConditionalPreviewLegs(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestRejectUnparsedConfirmation(t *testing.T) {
+	if os.Getenv("CONFIRMATION_CHILD") == "1" {
+		flag.CommandLine = flag.NewFlagSet("order", flag.ExitOnError)
+		os.Args = []string{"order", "-account", "test", "-action", "cancel", "-order-id", "test", "-yes", "false"}
+		main()
+		return
+	}
+	// No credentials, and opening the database directory as a file must fail.
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestRejectUnparsedConfirmation$")
+	cmd.Dir = t.TempDir()
+	cmd.Env = []string{"CONFIRMATION_CHILD=1", "PORTFOLIO_DB_PATH=."}
+	out, err := cmd.CombinedOutput()
+	if err == nil || cmd.ProcessState.ExitCode() != 2 || !strings.Contains(string(out), `unexpected argument "false"`) {
+		t.Fatalf("expected usage error before account lookup, got %v: %s", err, out)
 	}
 }

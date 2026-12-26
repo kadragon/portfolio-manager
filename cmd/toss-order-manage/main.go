@@ -80,6 +80,9 @@ func main() {
 	secondOrderPrice := flag.String("second-order-price", "", "order price for the second leg (OCO/OTO, required iff order-type LIMIT)")
 	yes := flag.Bool("yes", false, "actually call the Toss API; without this flag, only prints a dry-run preview")
 	flag.Parse()
+	if flag.NArg() > 0 {
+		fail(fmt.Sprintf("unexpected argument %q", flag.Arg(0)))
+	}
 
 	*action = strings.ToLower(strings.TrimSpace(*action))
 	switch *action {

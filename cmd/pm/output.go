@@ -16,11 +16,14 @@ func printJSON(v any) error {
 	return nil
 }
 
-// parseFlags parses args with fs, wrapping the error so every subcommand
-// doesn't need its own wrapcheck-satisfying boilerplate around fs.Parse.
+// All flags must be consumed. For example, -confirm-empty false sets the
+// boolean to true and leaves false as a positional argument.
 func parseFlags(fs *flag.FlagSet, args []string) error {
 	if err := fs.Parse(args); err != nil {
 		return fmt.Errorf("parse flags: %w", err)
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
 	}
 	return nil
 }

@@ -20,7 +20,7 @@ func tossTaxHarvest(ctx context.Context, c *container.Container, args []string) 
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
-	if fs.NArg() != 0 || strings.TrimSpace(*account) == "" || *headroom <= 0 || *precision < 0 || *precision > 6 {
+	if strings.TrimSpace(*account) == "" || *headroom <= 0 || *precision < 0 || *precision > 6 {
 		return fmt.Errorf("provide -account NAME_OR_UUID and positive -headroom-krw KRW; optional -quantity-decimals must be 0–6")
 	}
 	historyTolerance, err := decimal.NewFromString(*tolerance)

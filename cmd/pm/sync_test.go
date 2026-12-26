@@ -23,3 +23,15 @@ func TestRunSyncRejectsAccountWithoutBrokerLink(t *testing.T) {
 		t.Fatalf("runSync error = %v; want missing broker link error", err)
 	}
 }
+
+func TestRejectUnparsedConfirmation(t *testing.T) {
+	c := newAccountContainer(t)
+	err := runSync(t.Context(), c, []string{"-account", "test", "-confirm-empty", "false"})
+	if err == nil || !strings.Contains(err.Error(), `unexpected argument "false"`) {
+		t.Fatalf("expected argument error before account lookup, got %v", err)
+	}
+	err = runSync(t.Context(), c, []string{"-account", "test", "-confirm-empty=false"})
+	if err == nil || !strings.Contains(err.Error(), "no account matches") {
+		t.Fatalf("expected account lookup for explicit false, got %v", err)
+	}
+}

@@ -30,6 +30,10 @@ func main() {
 	price := flag.String("price", "", "limit price; empty places a market order. A limit buy reserves exactly price×qty, unlike a market buy which reserves at the daily upper limit")
 	yes := flag.Bool("yes", false, "actually place the order; without this flag, only prints a dry-run preview")
 	flag.Parse()
+	if flag.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "unexpected argument %q\n", flag.Arg(0))
+		os.Exit(2)
+	}
 
 	_, usageErr := services.ValidateOrderSideAndQuantity(*side, *qty)
 	if *account == "" || *ticker == "" || usageErr != nil {
