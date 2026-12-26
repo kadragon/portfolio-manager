@@ -261,6 +261,8 @@ func TestBalancePaginationKeepsContinuationAcrossTokenRefresh(t *testing.T) {
 		switch len(trConts) {
 		case 1:
 			w.Header().Set("tr_cont", "M")
+			fmt.Fprint(w, `{"rt_cd":"0","ctx_area_fk100":"fk","ctx_area_nk100":"nk"}`)
+			return
 		case 2:
 			w.WriteHeader(http.StatusInternalServerError)
 			fmt.Fprint(w, `{"msg_cd":"EGW00123"}`)

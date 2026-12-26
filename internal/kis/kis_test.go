@@ -832,11 +832,65 @@ func TestFetchAccountSnapshotPaginated(t *testing.T) {
 	}
 }
 
+func TestFetchAccountSnapshotFollowsFirstAndMiddle(t *testing.T) {
+	pages := []struct{ header, ticker, qty string }{
+		{"F", "005930", "10"},
+		{"M", "000660", "5"},
+		{"E", "005930", "2"},
+	}
+	calls := 0
+	client, baseURL := makeClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls >= len(pages) {
+			t.Error("requested a page after the final response")
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		if calls > 0 {
+			q := r.URL.Query()
+			if r.Header.Get("tr_cont") != "N" || q.Get("CTX_AREA_FK100") != "fk" || q.Get("CTX_AREA_NK100") != fmt.Sprint(calls) {
+				t.Errorf("page %d: missing continuation header or wrong cursor", calls+1)
+			}
+		}
+		page := pages[calls]
+		calls++
+		w.Header().Set("tr_cont", page.header)
+		fmt.Fprintf(w, `{"rt_cd":"0","output1":[{"pdno":%q,"hldg_qty":%q}],
+			"ctx_area_fk100":"fk","ctx_area_nk100":"%d"}`, page.ticker, page.qty, calls)
+	}))
+	bc := &DomesticBalanceClient{Session: testSession(client, baseURL, "real", makeManager(t, "tok"))}
+	snap, err := bc.FetchAccountSnapshot("12345678", "01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := snap.Holdings
+	if calls != 3 || len(h) != 2 || h[0].Ticker != "000660" || h[0].Quantity.String() != "5" ||
+		h[1].Ticker != "005930" || h[1].Quantity.String() != "12" {
+		t.Fatalf("got %d pages and holdings %+v, want all three pages aggregated", calls, h)
+	}
+}
+
+func TestFetchAccountSnapshotRejectsRepeatedCursor(t *testing.T) {
+	calls := 0
+	client, baseURL := makeClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls <= 2 {
+			w.Header().Set("tr_cont", "M")
+		}
+		fmt.Fprint(w, `{"rt_cd":"0","output1":[{"pdno":"005930","hldg_qty":"1"}],
+			"ctx_area_fk100":"fk","ctx_area_nk100":"nk"}`)
+	}))
+	bc := &DomesticBalanceClient{Session: testSession(client, baseURL, "real", makeManager(t, "tok"))}
+	snap, err := bc.FetchAccountSnapshot("12345678", "01")
+	if err == nil || calls != 2 || len(snap.Holdings) != 0 {
+		t.Fatalf("got %d pages, holdings %+v, err %v, want failure before repeating a request", calls, snap.Holdings, err)
+	}
+}
+
 func TestFetchAccountSnapshotStopsWhenHeaderIsFinal(t *testing.T) {
 	callCount := 0
 	client, baseURL := makeClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		callCount++
-		w.Header().Set("tr_cont", "F")
+		w.Header().Set("tr_cont", "E")
 		fmt.Fprintf(w, `{
 			"rt_cd":"0",
 			"output1":[{"pdno":"005930","hldg_qty":"10","prdt_name":"삼성전자"}],
