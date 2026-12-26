@@ -280,13 +280,9 @@ func (s *PriceSyncService) BackfillRange(ctx context.Context, ticker string, sta
 		return result, fmt.Errorf("backfill range: end %s before start %s", end.ISO(), start.ISO())
 	}
 
-	stock, err := s.stocks.GetByTicker(ctx, ticker)
+	preferredExchange, err := s.stocks.ExchangeHint(ctx, ticker)
 	if err != nil {
 		return result, err
-	}
-	preferredExchange := ""
-	if stock != nil && stock.Exchange != nil {
-		preferredExchange = *stock.Exchange
 	}
 
 	quote, err := s.client.GetPrice(ticker, preferredExchange)

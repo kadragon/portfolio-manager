@@ -39,6 +39,9 @@ SELECT id, ticker, group_id, exchange, created_at, updated_at, name, asset_class
 -- name: ListStocksByTicker :many
 SELECT id, ticker, group_id, exchange, created_at, updated_at, name, asset_class, security_group FROM stocks WHERE ticker = ? LIMIT 2;
 
+-- name: ListTickerExchanges :many
+SELECT DISTINCT exchange FROM stocks WHERE ticker = ? AND exchange IS NOT NULL LIMIT 2;
+
 -- name: UpdateStockTicker :one
 UPDATE stocks SET ticker = ?, updated_at = ? WHERE id = ?
 RETURNING id, ticker, group_id, exchange, created_at, updated_at, name, asset_class, security_group;

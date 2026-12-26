@@ -1022,6 +1022,33 @@ func (q *Queries) ListStocksByTicker(ctx context.Context, ticker string) ([]Stoc
 	return items, nil
 }
 
+const listTickerExchanges = `-- name: ListTickerExchanges :many
+SELECT DISTINCT exchange FROM stocks WHERE ticker = ? AND exchange IS NOT NULL LIMIT 2
+`
+
+func (q *Queries) ListTickerExchanges(ctx context.Context, ticker string) ([]sql.NullString, error) {
+	rows, err := q.db.QueryContext(ctx, listTickerExchanges, ticker)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []sql.NullString{}
+	for rows.Next() {
+		var exchange sql.NullString
+		if err := rows.Scan(&exchange); err != nil {
+			return nil, err
+		}
+		items = append(items, exchange)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateAccount = `-- name: UpdateAccount :one
 UPDATE accounts
 SET name = ?, cash_balance = ?, cash_balance_krw = ?, cash_balance_usd = ?,

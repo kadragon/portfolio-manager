@@ -6,6 +6,7 @@ package sqlc
 
 import (
 	"context"
+	"database/sql"
 
 	"github.com/kadragon/portfolio-manager/internal/datex"
 	"github.com/kadragon/portfolio-manager/internal/uuidx"
@@ -56,6 +57,7 @@ type Querier interface {
 	ListStockPricesByTickerRange(ctx context.Context, arg ListStockPricesByTickerRangeParams) ([]StockPrice, error)
 	ListStocksByGroup(ctx context.Context, groupID uuidx.UUID) ([]Stock, error)
 	ListStocksByTicker(ctx context.Context, ticker string) ([]Stock, error)
+	ListTickerExchanges(ctx context.Context, ticker string) ([]sql.NullString, error)
 	UpdateAccount(ctx context.Context, arg UpdateAccountParams) (Account, error)
 	UpdateAccountCashBalances(ctx context.Context, arg UpdateAccountCashBalancesParams) (Account, error)
 	UpdateDeposit(ctx context.Context, arg UpdateDepositParams) (Deposit, error)

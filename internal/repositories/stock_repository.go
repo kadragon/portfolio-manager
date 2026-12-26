@@ -95,6 +95,19 @@ func (r *StockRepository) GetByTicker(ctx context.Context, ticker string) (*mode
 	return &s, nil
 }
 
+// ExchangeHint returns the only known exchange for a ticker, if any.
+// Price history belongs to a ticker even when several stocks share it.
+func (r *StockRepository) ExchangeHint(ctx context.Context, ticker string) (string, error) {
+	rows, err := r.q.ListTickerExchanges(ctx, ticker)
+	if err != nil {
+		return "", err
+	}
+	if len(rows) != 1 {
+		return "", nil
+	}
+	return rows[0].String, nil
+}
+
 // UpdateTicker changes the stock's ticker symbol.
 func (r *StockRepository) UpdateTicker(ctx context.Context, id uuidx.UUID, ticker string) (models.Stock, error) {
 	row, err := r.q.UpdateStockTicker(ctx, sqlc.UpdateStockTickerParams{
