@@ -21,8 +21,8 @@ func runPriceBackfill(ctx context.Context, c *container.Container, args []string
 	ticker := fs.String("ticker", "", "stock ticker (required)")
 	from := fs.String("from", "", "start date YYYY-MM-DD (required)")
 	to := fs.String("to", "", "end date YYYY-MM-DD (required)")
-	if err := fs.Parse(args); err != nil {
-		return fmt.Errorf("parse flags: %w", err)
+	if err := parseFlags(fs, args); err != nil {
+		return err
 	}
 	if *ticker == "" || *from == "" || *to == "" {
 		return fmt.Errorf("price-backfill: -ticker, -from, -to are required")

@@ -152,9 +152,6 @@ func priceRepair(ctx context.Context, c *container.Container, args []string) err
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
-	if fs.NArg() > 0 {
-		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
-	}
 	if c.PriceSync == nil {
 		return fmt.Errorf("KIS price sync service not configured (.env KIS_APP_KEY/KIS_APP_SECRET)")
 	}
