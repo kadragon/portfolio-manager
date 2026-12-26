@@ -167,7 +167,11 @@ func (s *PriceSyncService) SyncOnce(ctx context.Context) (SyncResult, error) {
 			// that fell on a market holiday counts even when an earlier close is
 			// cached: this pass could not confirm the market was shut.
 			for _, depositDate := range target.depositDates {
-				if !s.hasConfirmedClose(ctx, target.ticker, depositDate) {
+				confirmed, err := s.hasConfirmedClose(ctx, target.ticker, depositDate)
+				if err != nil {
+					log.Printf("price sync: %v", err)
+				}
+				if !confirmed {
 					result.UnpricedBenchmarkDates++
 				}
 			}
@@ -186,8 +190,11 @@ func (s *PriceSyncService) SyncOnce(ctx context.Context) (SyncResult, error) {
 		// Only ManualCloseSavedAt stamps a row ahead of the clock and past the time that
 		// confirms it: today's close is already entered by hand, and the quote must not
 		// replace it. A row merely saved since this pass started is not that far ahead.
-		cached, _ := s.stockPrices.GetByTickerAndDate(ctx, target.ticker, today)
-		if cached != nil && cached.UpdatedAt.After(started) && !cached.UpdatedAt.Before(confirmedFrom(cached.Currency, today)) {
+		cached, err := s.stockPrices.GetByTickerAndDate(ctx, target.ticker, today)
+		if err != nil {
+			log.Printf("price sync: read %s %s: %v", target.ticker, today.ISO(), err)
+			result.UnsavedPrices++
+		} else if cached != nil && cached.UpdatedAt.After(started) && !cached.UpdatedAt.Before(confirmedFrom(cached.Currency, today)) {
 			log.Printf("price sync: %s: kept today's close entered by hand", target.ticker)
 		} else if _, err := s.stockPrices.SaveAt(ctx, target.ticker, today, price, quote.Currency, quote.Name, exc, ktime.New(fetched)); err != nil {
 			log.Printf("price sync: save %s: %v", target.ticker, err)
@@ -317,7 +324,10 @@ func (s *PriceSyncService) BackfillRange(ctx context.Context, ticker string, sta
 			if p.Date.ISO() < start.ISO() || p.Date.ISO() > end.ISO() {
 				continue
 			}
-			saved, skipped := s.saveHistoricalPoint(ctx, ticker, p, quote, exc)
+			saved, skipped, err := s.saveHistoricalPoint(ctx, ticker, p, quote, exc)
+			if err != nil {
+				return result, err
+			}
 			switch {
 			case saved:
 				result.Saved++
@@ -342,19 +352,19 @@ func (s *PriceSyncService) saveHistoricalPoint(
 	p HistoricalPricePoint,
 	quote PriceQuote,
 	exc sql.NullString,
-) (saved, skipped bool) {
-	if s.hasConfirmedClose(ctx, ticker, p.Date) {
-		return false, true
+) (saved, skipped bool, err error) {
+	confirmed, err := s.hasConfirmedClose(ctx, ticker, p.Date)
+	if err != nil || confirmed {
+		return false, confirmed, err
 	}
 	price, parseErr := numeric.FromString(fmt.Sprintf("%g", p.Price))
-	if parseErr != nil || !price.IsPositive() {
-		return false, false
+	if parseErr == nil && price.IsPositive() {
+		if _, err := s.stockPrices.Save(ctx, ticker, p.Date, price, quote.Currency, quote.Name, exc); err != nil {
+			return false, false, fmt.Errorf("save historical %s %s: %w", ticker, p.Date.ISO(), err)
+		}
+		return true, false, nil
 	}
-	if _, saveErr := s.stockPrices.Save(ctx, ticker, p.Date, price, quote.Currency, quote.Name, exc); saveErr != nil {
-		log.Printf("price sync: save historical %s %s: %v", ticker, p.Date.ISO(), saveErr)
-		return false, false
-	}
-	return true, false
+	return false, false, nil
 }
 
 // depositPrefetchSpanDays bounds how far apart two deposit dates may sit and
@@ -414,7 +424,12 @@ func (s *PriceSyncService) prefetchBenchmarkDepositRanges(
 	for _, window := range depositPrefetchWindows(dates) {
 		missing := make([]datex.Date, 0, len(window))
 		for _, d := range window {
-			if !s.hasConfirmedClose(ctx, ticker, d) {
+			confirmed, err := s.hasConfirmedClose(ctx, ticker, d)
+			if err != nil {
+				log.Printf("price sync: %v", err)
+				continue
+			}
+			if !confirmed {
 				missing = append(missing, d)
 			}
 		}
@@ -440,7 +455,9 @@ func (s *PriceSyncService) prefetchBenchmarkDepositRanges(
 			return true
 		}
 		for _, p := range points {
-			s.saveHistoricalPoint(ctx, ticker, p, quote, exc)
+			if _, _, err := s.saveHistoricalPoint(ctx, ticker, p, quote, exc); err != nil {
+				log.Printf("price sync: %v", err)
+			}
 		}
 	}
 	return false
@@ -449,9 +466,12 @@ func (s *PriceSyncService) prefetchBenchmarkDepositRanges(
 // hasConfirmedClose reports whether date has its own close on record. An older close
 // never counts: only asking for the exact date tells a market holiday from a session
 // that was never fetched, so a holiday costs one call on every sync.
-func (s *PriceSyncService) hasConfirmedClose(ctx context.Context, ticker string, date datex.Date) bool {
-	cached, _ := s.stockPrices.GetByTickerAndDate(ctx, ticker, date)
-	return standsAsClose(cached, s.now())
+func (s *PriceSyncService) hasConfirmedClose(ctx context.Context, ticker string, date datex.Date) (bool, error) {
+	cached, err := s.stockPrices.GetByTickerAndDate(ctx, ticker, date)
+	if err != nil {
+		return false, fmt.Errorf("read historical %s %s: %w", ticker, date.ISO(), err)
+	}
+	return standsAsClose(cached, s.now()), nil
 }
 
 // syncHistoricalDates returns the fixed 1y/6m/1m/1d checkpoints synced for every
@@ -558,7 +578,12 @@ func (s *PriceSyncService) syncHistoricalClose(
 	quote PriceQuote,
 	exc sql.NullString,
 ) (ok, canceled, fetchFailed bool) {
-	if s.hasConfirmedClose(ctx, ticker, targetDate) {
+	confirmed, err := s.hasConfirmedClose(ctx, ticker, targetDate)
+	if err != nil {
+		log.Printf("price sync: %v", err)
+		return false, false, true
+	}
+	if confirmed {
 		return true, false, false
 	}
 	delay(ctx)
