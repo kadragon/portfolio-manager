@@ -401,3 +401,13 @@ func TestBuildSnapshotIgnoresFutureDatedPrice(t *testing.T) {
 		}
 	}
 }
+
+func TestSnapshotNonFiniteFX(t *testing.T) {
+	c := newSnapshotContainer(t)
+	for _, value := range []string{"NaN", "+Inf", "-Inf"} {
+		err := runSnapshot(t.Context(), c, []string{"-fx", value})
+		if err == nil || !strings.Contains(err.Error(), "-fx") {
+			t.Errorf("snapshot -fx %s: got %v, want -fx error", value, err)
+		}
+	}
+}

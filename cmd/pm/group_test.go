@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/kadragon/portfolio-manager/internal/container"
@@ -174,5 +175,31 @@ func TestGroupDeleteUnknownID(t *testing.T) {
 
 	if err := runGroup(ctx, c, []string{"delete", "-id", uuidx.New().String()}); err == nil {
 		t.Fatal("expected error for unknown id")
+	}
+}
+
+func TestGroupNonFiniteTarget(t *testing.T) {
+	ctx := t.Context()
+	c := newGroupContainer(t)
+	g, err := c.Groups.Create(ctx, "original", 25)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{"NaN", "+Inf", "-Inf"} {
+		for _, args := range [][]string{
+			{"add", "-name", "extra", "-target", value},
+			{"update", "-id", g.ID.String(), "-name", "changed", "-target", value},
+		} {
+			if err := runGroup(ctx, c, args); err == nil || !strings.Contains(err.Error(), "-target") {
+				t.Errorf("group %v: got %v, want -target error", args, err)
+			}
+		}
+	}
+	groups, err := c.Groups.ListAll(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(groups) != 1 || groups[0].Name != g.Name || groups[0].TargetPercentage != g.TargetPercentage {
+		t.Fatalf("invalid targets changed groups: %+v", groups)
 	}
 }
