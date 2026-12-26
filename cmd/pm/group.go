@@ -57,6 +57,9 @@ func groupAdd(ctx context.Context, c *container.Container, args []string) error 
 	if strings.TrimSpace(*name) == "" {
 		return fmt.Errorf("-name is required")
 	}
+	if err := validateFiniteFlag("target", *target); err != nil {
+		return err
+	}
 	group, err := c.Groups.Create(ctx, *name, *target)
 	if err != nil {
 		return fmt.Errorf("create group: %w", err)
@@ -89,6 +92,9 @@ func groupUpdate(ctx context.Context, c *container.Container, args []string) err
 	}
 	var targetPtr *float64
 	if seen["target"] {
+		if err := validateFiniteFlag("target", *target); err != nil {
+			return err
+		}
 		targetPtr = target
 	}
 

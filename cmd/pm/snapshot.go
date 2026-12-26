@@ -70,6 +70,9 @@ func runSnapshot(ctx context.Context, c *container.Container, args []string) err
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
+	if err := validateFiniteFlag("fx", *fx); err != nil {
+		return err
+	}
 	if *fx <= 0 {
 		return fmt.Errorf("-fx is required and must be positive")
 	}

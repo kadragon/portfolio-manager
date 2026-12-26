@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/kadragon/portfolio-manager/internal/container"
@@ -106,4 +107,11 @@ func deleteByID[T any](
 		return fmt.Errorf("delete %s: %w", kind, err)
 	}
 	return printJSON(map[string]string{"status": "deleted", "id": id.String()})
+}
+
+func validateFiniteFlag(name string, value float64) error {
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return fmt.Errorf("-%s must be a finite number", name)
+	}
+	return nil
 }
