@@ -75,7 +75,7 @@ func (c *DomesticPriceClient) fetchDaily(ticker, start, end string) ([]byte, err
 // parseDomesticHistoricalRange keeps a dated row whose close is unusable, with
 // Price 0: dropping it would make a session look like a market closure.
 func parseDomesticHistoricalRange(data []byte) []HistoricalPoint {
-	items := historicalRows(data, "output2", "output")
+	items := historicalRows(data, "stck_bsop_date", "output2", "output")
 	points := make([]HistoricalPoint, 0, len(items))
 	for _, item := range items {
 		d, err := parseKISDate(item["stck_bsop_date"])
@@ -88,7 +88,7 @@ func parseDomesticHistoricalRange(data []byte) []HistoricalPoint {
 }
 
 func parseDomesticHistorical(data []byte, targetStr string) float64 {
-	items := historicalRows(data, "output2", "output")
+	items := historicalRows(data, "stck_bsop_date", "output2", "output")
 	for _, item := range items {
 		if item["stck_bsop_date"] == targetStr {
 			return parseDomesticClose(item)

@@ -1578,6 +1578,8 @@ func TestUnifiedPriceClientHistoricalRangeSingleObject(t *testing.T) {
 		price              float64
 	}{
 		{"domestic", "005930", `{"output2":{"stck_bsop_date":"20240102","stck_clpr":"73000"}}`, 73000},
+		{"empty output2", "005930", `{"output2":{},"output":[{"stck_bsop_date":"20240102","stck_clpr":"73000"}]}`, 73000},
+		{"undated output2", "005930", `{"output2":{"stck_bsop_date":""},"output":{"stck_bsop_date":"20240102","stck_clpr":"73000"}}`, 73000},
 		{"domestic fallback", "005930", `{"output":{"stck_bsop_date":"20240102","stck_prpr":"73000"}}`, 73000},
 		{"overseas", "AAPL", `{"output2":{"xymd":"20240102","clos":"195.00"}}`, 195},
 	} {

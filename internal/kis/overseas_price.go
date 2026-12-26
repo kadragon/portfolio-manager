@@ -87,7 +87,7 @@ func (c *OverseasPriceClient) fetchDaily(excd, ticker string, lastDate datex.Dat
 // parseOverseasHistoricalRange keeps a dated row whose close is unusable, with
 // Price 0: dropping it would make a session look like a market closure.
 func parseOverseasHistoricalRange(data []byte) []HistoricalPoint {
-	items := historicalRows(data, "output2")
+	items := historicalRows(data, "xymd", "output2")
 	points := make([]HistoricalPoint, 0, len(items))
 	for _, item := range items {
 		d, err := parseKISDate(item["xymd"])
@@ -100,7 +100,7 @@ func parseOverseasHistoricalRange(data []byte) []HistoricalPoint {
 }
 
 func parseOverseasHistorical(data []byte, targetStr string) float64 {
-	items := historicalRows(data, "output2")
+	items := historicalRows(data, "xymd", "output2")
 	for _, item := range items {
 		if item["xymd"] == targetStr {
 			return parseFloat(strings.TrimSpace(item["clos"]))

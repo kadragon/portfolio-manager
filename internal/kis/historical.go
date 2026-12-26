@@ -25,7 +25,7 @@ func parseKISDate(s string) (datex.Date, error) {
 
 // historicalRows accepts the same daily response shapes for exact dates and
 // ranges. KIS can return a single row as an object instead of an array.
-func historicalRows(data []byte, keys ...string) []map[string]string {
+func historicalRows(data []byte, dateKey string, keys ...string) []map[string]string {
 	var raw map[string]json.RawMessage
 	if json.Unmarshal(data, &raw) != nil {
 		return nil
@@ -41,7 +41,11 @@ func historicalRows(data []byte, keys ...string) []map[string]string {
 			return items
 		}
 		var single map[string]string
-		if json.Unmarshal(blob, &single) == nil && single != nil {
+		if json.Unmarshal(blob, &single) != nil {
+			continue
+		}
+		// An undated object must not hide rows under the domestic fallback key.
+		if _, err := parseKISDate(single[dateKey]); err == nil {
 			return []map[string]string{single}
 		}
 	}
