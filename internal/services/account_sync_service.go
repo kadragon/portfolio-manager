@@ -157,12 +157,30 @@ func (s *KisAccountSyncService) SyncAccount(
 	if err != nil {
 		return models.KisAccountSyncResult{}, err
 	}
-	stocksByTicker := make(map[string]models.Stock, len(allStocks))
+	// Only tickers in this snapshot need a unique local stock. Multiple
+	// broker positions for that stock still aggregate below.
+	wanted := make(map[string]bool, len(snapshot.Holdings))
+	for _, pos := range snapshot.Holdings {
+		wanted[pos.Ticker] = true
+	}
+	stocksByTicker := make(map[string]models.Stock, len(wanted))
 	for _, st := range allStocks {
+		if !wanted[st.Ticker] {
+			continue
+		}
+		if _, exists := stocksByTicker[st.Ticker]; exists {
+			return models.KisAccountSyncResult{}, fmt.Errorf("ticker %q is ambiguous: multiple stocks match", st.Ticker)
+		}
 		stocksByTicker[st.Ticker] = st
 	}
 
-	var syncGroupID *uuidx.UUID
+	var syncGroupID uuidx.UUID
+	if len(stocksByTicker) < len(wanted) {
+		syncGroupID, err = s.getOrCreateSyncGroupID(ctx)
+		if err != nil {
+			return models.KisAccountSyncResult{}, err
+		}
+	}
 	createdStockCount := 0
 
 	// targetByStockID: stock_id → aggregated quantity (snapshot order = ticker-sorted).
@@ -177,14 +195,7 @@ func (s *KisAccountSyncService) SyncAccount(
 	for _, pos := range snapshot.Holdings {
 		st, known := stocksByTicker[pos.Ticker]
 		if !known {
-			if syncGroupID == nil {
-				gid, err := s.getOrCreateSyncGroupID(ctx)
-				if err != nil {
-					return models.KisAccountSyncResult{}, err
-				}
-				syncGroupID = &gid
-			}
-			st, err = s.stocks.Create(ctx, pos.Ticker, *syncGroupID)
+			st, err = s.stocks.Create(ctx, pos.Ticker, syncGroupID)
 			if err != nil {
 				return models.KisAccountSyncResult{}, err
 			}
@@ -385,10 +396,12 @@ func (s *KisAccountSyncService) getOrCreateSyncGroupID(ctx context.Context) (uui
 	if err != nil {
 		return uuidx.UUID{}, err
 	}
-	for _, g := range groups {
-		if g.Name == s.defaultGroupName {
-			return g.ID, nil
-		}
+	group, err := models.MatchGroupName(groups, s.defaultGroupName)
+	if err != nil {
+		return uuidx.UUID{}, fmt.Errorf("resolve sync group: %w", err)
+	}
+	if group != nil {
+		return group.ID, nil
 	}
 	created, err := s.groups.Create(ctx, s.defaultGroupName, 0.0)
 	if err != nil {

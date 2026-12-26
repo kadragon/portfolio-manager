@@ -51,10 +51,12 @@ func resolveGroupRef(ctx context.Context, c *container.Container, ref string) (m
 	if err != nil {
 		return models.Group{}, fmt.Errorf("list groups: %w", err)
 	}
-	for _, g := range groups {
-		if g.Name == ref {
-			return g, nil
-		}
+	g, err := models.MatchGroupName(groups, ref)
+	if err != nil {
+		return models.Group{}, fmt.Errorf("%w: use a group UUID", err)
+	}
+	if g != nil {
+		return *g, nil
 	}
 	return models.Group{}, fmt.Errorf("no group matches %q", ref)
 }

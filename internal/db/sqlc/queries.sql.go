@@ -498,27 +498,6 @@ func (q *Queries) GetStockByID(ctx context.Context, id uuidx.UUID) (Stock, error
 	return i, err
 }
 
-const getStockByTicker = `-- name: GetStockByTicker :one
-SELECT id, ticker, group_id, exchange, created_at, updated_at, name, asset_class, security_group FROM stocks WHERE ticker = ?
-`
-
-func (q *Queries) GetStockByTicker(ctx context.Context, ticker string) (Stock, error) {
-	row := q.db.QueryRowContext(ctx, getStockByTicker, ticker)
-	var i Stock
-	err := row.Scan(
-		&i.ID,
-		&i.Ticker,
-		&i.GroupID,
-		&i.Exchange,
-		&i.CreatedAt,
-		&i.UpdatedAt,
-		&i.Name,
-		&i.AssetClass,
-		&i.SecurityGroup,
-	)
-	return i, err
-}
-
 const getStockPriceByTickerAndDate = `-- name: GetStockPriceByTickerAndDate :one
 SELECT id, ticker, price, currency, name, exchange, price_date, created_at, updated_at FROM stock_prices WHERE ticker = ? AND price_date = ?
 `
@@ -975,6 +954,43 @@ SELECT id, ticker, group_id, exchange, created_at, updated_at, name, asset_class
 
 func (q *Queries) ListStocksByGroup(ctx context.Context, groupID uuidx.UUID) ([]Stock, error) {
 	rows, err := q.db.QueryContext(ctx, listStocksByGroup, groupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []Stock{}
+	for rows.Next() {
+		var i Stock
+		if err := rows.Scan(
+			&i.ID,
+			&i.Ticker,
+			&i.GroupID,
+			&i.Exchange,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+			&i.Name,
+			&i.AssetClass,
+			&i.SecurityGroup,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listStocksByTicker = `-- name: ListStocksByTicker :many
+SELECT id, ticker, group_id, exchange, created_at, updated_at, name, asset_class, security_group FROM stocks WHERE ticker = ? LIMIT 2
+`
+
+func (q *Queries) ListStocksByTicker(ctx context.Context, ticker string) ([]Stock, error) {
+	rows, err := q.db.QueryContext(ctx, listStocksByTicker, ticker)
 	if err != nil {
 		return nil, err
 	}

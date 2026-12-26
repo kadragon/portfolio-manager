@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 
 	"github.com/kadragon/portfolio-manager/internal/db/sqlc"
 	"github.com/kadragon/portfolio-manager/internal/ktime"
@@ -78,16 +79,19 @@ func (r *StockRepository) GetByID(ctx context.Context, id uuidx.UUID) (*models.S
 	return &s, nil
 }
 
-// GetByTicker returns the stock with the given ticker, or nil if absent.
+// GetByTicker returns the unique stock with the given ticker, or nil if absent.
 func (r *StockRepository) GetByTicker(ctx context.Context, ticker string) (*models.Stock, error) {
-	row, err := r.q.GetStockByTicker(ctx, ticker)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
+	rows, err := r.q.ListStocksByTicker(ctx, ticker)
 	if err != nil {
 		return nil, err
 	}
-	s := toStock(row)
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	if len(rows) > 1 {
+		return nil, fmt.Errorf("ticker %q is ambiguous: multiple stocks match", ticker)
+	}
+	s := toStock(rows[0])
 	return &s, nil
 }
 

@@ -390,3 +390,33 @@ func TestStockDeleteUnknownID(t *testing.T) {
 		t.Fatal("expected error for unknown id")
 	}
 }
+
+func TestStockAmbiguousGroup(t *testing.T) {
+	ctx := context.Background()
+	c := newStockContainer(t)
+	mustGroup(t, ctx, c, "same")
+	second := mustGroup(t, ctx, c, "same")
+	src := mustGroup(t, ctx, c, "source")
+	s, err := c.Stocks.Create(ctx, "TEST", src.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"list", "-group", "same"},
+		{"add", "-group", "same", "-ticker", "NEW"},
+		{"move", "-group", "same", "-id", s.ID.String()},
+	} {
+		if err := runStock(ctx, c, args); err == nil || !strings.Contains(err.Error(), "ambiguous") {
+			t.Errorf("%v: want ambiguity error, got %v", args, err)
+		}
+	}
+	if all, err := c.Stocks.ListAll(ctx); err != nil || len(all) != 1 || all[0].GroupID != src.ID {
+		t.Fatalf("stocks changed: %v, %v", all, err)
+	}
+	if err := runStock(ctx, c, []string{"move", "-group", second.ID.String(), "-id", s.ID.String()}); err != nil {
+		t.Fatal(err)
+	}
+	if moved, err := c.Stocks.GetByID(ctx, s.ID); err != nil || moved == nil || moved.GroupID != second.ID {
+		t.Fatalf("move by UUID: %v, %v", moved, err)
+	}
+}
