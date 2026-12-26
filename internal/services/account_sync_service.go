@@ -248,6 +248,17 @@ func (s *KisAccountSyncService) SyncAccount(
 	}
 
 	var holdingChanges []models.HoldingSyncDetail
+	deleteHolding := func(ticker string, h models.Holding) error {
+		if err := s.holdings.Delete(ctx, h.ID); err != nil {
+			return err
+		}
+		holdingChanges = append(holdingChanges, models.HoldingSyncDetail{
+			Ticker:      ticker,
+			Action:      "deleted",
+			OldQuantity: &h.Quantity,
+		})
+		return nil
+	}
 
 	// Create / update in ticker-sorted (snapshot) order.
 	for _, te := range targetOrder {
@@ -279,7 +290,7 @@ func (s *KisAccountSyncService) SyncAccount(
 			}
 		}
 		for _, dup := range existing[1:] {
-			if err := s.holdings.Delete(ctx, dup.ID); err != nil {
+			if err := deleteHolding(te.ticker, dup); err != nil {
 				return models.KisAccountSyncResult{}, err
 			}
 		}
@@ -304,13 +315,7 @@ func (s *KisAccountSyncService) SyncAccount(
 			}
 		}
 		for _, toDelete := range existingByStockID[h.StockID] {
-			oldQ := toDelete.Quantity
-			holdingChanges = append(holdingChanges, models.HoldingSyncDetail{
-				Ticker:      ticker,
-				Action:      "deleted",
-				OldQuantity: &oldQ,
-			})
-			if err := s.holdings.Delete(ctx, toDelete.ID); err != nil {
+			if err := deleteHolding(ticker, toDelete); err != nil {
 				return models.KisAccountSyncResult{}, err
 			}
 		}
