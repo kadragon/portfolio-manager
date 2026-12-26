@@ -193,7 +193,7 @@ func (s *PortfolioService) GetPortfolioSummary(ctx context.Context, includeChang
 		returnRate = &r
 
 		if firstDate != nil {
-			daysElapsed := int(ktime.Now().Sub(firstDate.Time).Hours() / 24)
+			daysElapsed := datex.DaysBetween(*firstDate, datex.FromTime(ktime.NowKST()))
 			if daysElapsed > 0 {
 				ratio, _ := totalAssets.Div(totalInvested.Decimal).Float64()
 				annualizedRatio := math.Pow(ratio, 365.0/float64(daysElapsed))

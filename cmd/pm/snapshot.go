@@ -5,7 +5,6 @@ import (
 	"flag"
 	"fmt"
 	"sort"
-	"time"
 
 	"github.com/kadragon/portfolio-manager/internal/container"
 	"github.com/kadragon/portfolio-manager/internal/datex"
@@ -191,7 +190,7 @@ func buildSnapshot(ctx context.Context, c *container.Container, fx float64, stal
 			cur := p.Currency
 			currency = &cur
 			priceF = p.Price.InexactFloat64()
-			if age := daysBetween(p.PriceDate, today); age > staleDays {
+			if age := datex.DaysBetween(p.PriceDate, today); age > staleDays {
 				out.Warnings = append(out.Warnings, fmt.Sprintf(
 					"price for %s is %d days old (%s)", stock.Ticker, age, p.PriceDate.ISO()))
 			}
@@ -265,16 +264,6 @@ func buildSnapshot(ctx context.Context, c *container.Container, fx float64, stal
 	}
 
 	return out, nil
-}
-
-// daysBetween returns the whole-day gap between two calendar dates. It reads
-// each date's Y/M/D and re-pins both to UTC midnight before subtracting, so the
-// result is independent of the timezone the driver happened to attach to a
-// scanned price_date (which need not match today's KST midnight).
-func daysBetween(earlier, later datex.Date) int {
-	e := time.Date(earlier.Year(), earlier.Month(), earlier.Day(), 0, 0, 0, 0, time.UTC)
-	l := time.Date(later.Year(), later.Month(), later.Day(), 0, 0, 0, 0, time.UTC)
-	return int(l.Sub(e).Hours() / 24)
 }
 
 // accountHoldingsValue sums a snapshot account's holdings value for sorting.

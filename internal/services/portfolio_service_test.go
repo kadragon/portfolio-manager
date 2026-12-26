@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/kadragon/portfolio-manager/internal/container"
@@ -681,4 +682,40 @@ func TestPortfolioHoldingPriceRead(t *testing.T) {
 	if summary != nil || err == nil || !strings.Contains(err.Error(), stock.Ticker) || !strings.Contains(err.Error(), "stock_prices") {
 		t.Fatalf("failed price read: got summary=%v err=%v, want no summary and ticker with database error", summary != nil, err)
 	}
+}
+
+func TestPortfolioAnnualizationKST(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newPortfolioContainer(t)
+		ctx := context.Background()
+		if _, err := c.Accounts.Create(ctx, "cash", numeric.FromInt(105)); err != nil {
+			t.Fatal(err)
+		}
+		first := datex.FromTime(time.Now())
+		if _, err := c.Deposits.Create(ctx, numeric.FromInt(100), first, sql.NullString{}); err != nil {
+			t.Fatal(err)
+		}
+		summary := func() *numeric.Decimal {
+			t.Helper()
+			s, err := c.Portfolio.GetPortfolioSummary(ctx, false, services.BenchmarkModeLumpSum)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s.ReturnRate == nil || s.ReturnRate.String() != "5" {
+				t.Fatalf("return = %v, want 5", s.ReturnRate)
+			}
+			return s.AnnualizedReturnRate
+		}
+		if got := summary(); got != nil {
+			t.Fatalf("deposit day: annualized = %v, want nil", got)
+		}
+		// Advance the fake clock to KST midnight, then to UTC midnight on the same date.
+		anniversary := first.AddDate(0, 0, 365)
+		for _, hour := range []int{0, 9} {
+			time.Sleep(time.Until(anniversary.Add(time.Duration(hour) * time.Hour)))
+			if got := summary(); got == nil || got.String() != "5" {
+				t.Errorf("%02d:00 KST: annualized = %v, want 5", hour, got)
+			}
+		}
+	})
 }
