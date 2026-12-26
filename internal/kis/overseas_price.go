@@ -1,7 +1,6 @@
 package kis
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -88,16 +87,7 @@ func (c *OverseasPriceClient) fetchDaily(excd, ticker string, lastDate datex.Dat
 // parseOverseasHistoricalRange keeps a dated row whose close is unusable, with
 // Price 0: dropping it would make a session look like a market closure.
 func parseOverseasHistoricalRange(data []byte) []HistoricalPoint {
-	var raw map[string]json.RawMessage
-	if json.Unmarshal(data, &raw) != nil {
-		return nil
-	}
-
-	var items []map[string]string
-	if blob, ok := raw["output2"]; ok {
-		_ = json.Unmarshal(blob, &items)
-	}
-
+	items := historicalRows(data, "xymd", "output2")
 	points := make([]HistoricalPoint, 0, len(items))
 	for _, item := range items {
 		d, err := parseKISDate(item["xymd"])
@@ -110,22 +100,7 @@ func parseOverseasHistoricalRange(data []byte) []HistoricalPoint {
 }
 
 func parseOverseasHistorical(data []byte, targetStr string) float64 {
-	var raw map[string]json.RawMessage
-	if json.Unmarshal(data, &raw) != nil {
-		return 0
-	}
-
-	var items []map[string]string
-	if blob, ok := raw["output2"]; ok {
-		if json.Unmarshal(blob, &items) != nil || len(items) == 0 {
-			// Single object fallback
-			var single map[string]string
-			if json.Unmarshal(blob, &single) == nil {
-				items = []map[string]string{single}
-			}
-		}
-	}
-
+	items := historicalRows(data, "xymd", "output2")
 	for _, item := range items {
 		if item["xymd"] == targetStr {
 			return parseFloat(strings.TrimSpace(item["clos"]))

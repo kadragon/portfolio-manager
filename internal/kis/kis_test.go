@@ -1571,6 +1571,38 @@ func TestUnifiedPriceClientGetHistoricalCloseOverseas(t *testing.T) {
 	}
 }
 
+func TestUnifiedPriceClientHistoricalRangeSingleObject(t *testing.T) {
+	date := datex.New(2024, 1, 2)
+	for _, tc := range []struct {
+		name, ticker, body string
+		price              float64
+	}{
+		{"domestic", "005930", `{"output2":{"stck_bsop_date":"20240102","stck_clpr":"73000"}}`, 73000},
+		{"empty output2", "005930", `{"output2":{},"output":[{"stck_bsop_date":"20240102","stck_clpr":"73000"}]}`, 73000},
+		{"undated output2", "005930", `{"output2":{"stck_bsop_date":""},"output":{"stck_bsop_date":"20240102","stck_clpr":"73000"}}`, 73000},
+		{"domestic fallback", "005930", `{"output":{"stck_bsop_date":"20240102","stck_prpr":"73000"}}`, 73000},
+		{"overseas", "AAPL", `{"output2":{"xymd":"20240102","clos":"195.00"}}`, 195},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client, url := makeClient(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				fmt.Fprint(w, tc.body)
+			}))
+			session := testSession(client, url, "real", makeManager(t, "tok"))
+			upc := &UnifiedPriceClient{
+				Domestic: &DomesticPriceClient{Session: session},
+				Overseas: &OverseasPriceClient{Session: session},
+			}
+			points, err := upc.GetHistoricalRange(tc.ticker, date, date, "")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(points) != 1 || points[0].Date.ISO() != date.ISO() || points[0].Price != tc.price {
+				t.Errorf("points = %+v, want one close of %v on %s", points, tc.price, date.ISO())
+			}
+		})
+	}
+}
+
 func TestUnifiedPriceClientGetHistoricalRangeDomestic(t *testing.T) {
 	client, baseURL := makeClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintf(w, `{"output2":[{"stck_bsop_date":"20240102","stck_clpr":"74500"},{"stck_bsop_date":"20240101","stck_clpr":"74000"}]}`)
