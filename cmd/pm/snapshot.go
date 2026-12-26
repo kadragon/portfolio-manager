@@ -137,12 +137,8 @@ func buildSnapshot(ctx context.Context, c *container.Container, fx float64, stal
 		})
 	}
 
-	// Seed every group at 0 so a target-only group (no holdings yet, e.g. a
-	// freshly added 금/채권 allocation) still surfaces its underweight.
-	groupTotals := make(map[string]decimal.Decimal, len(groups))
-	for _, g := range groups {
-		groupTotals[g.Name] = decimal.Zero
-	}
+	// Names can repeat. Keep each group's value tied to its own target by ID.
+	groupTotals := make(map[uuidx.UUID]decimal.Decimal, len(groups))
 
 	priceCache := make(map[string]*models.StockPrice)
 	priced := make(map[string]bool)
@@ -217,7 +213,7 @@ func buildSnapshot(ctx context.Context, c *container.Container, fx float64, stal
 				Currency: currency,
 				ValueKRW: valueKRW,
 			})
-		groupTotals[grp.Name] = groupTotals[grp.Name].Add(value)
+		groupTotals[grp.ID] = groupTotals[grp.ID].Add(value)
 	}
 
 	totalHoldings := decimal.Zero
@@ -244,39 +240,26 @@ func buildSnapshot(ctx context.Context, c *container.Container, fx float64, stal
 		return out.Accounts[i].Name < out.Accounts[j].Name
 	})
 
-	// Groups: largest value first, carrying each group's DB target and weight.
-	// Iterate the groups slice (not the groupTotals map, whose iteration order
-	// Go randomizes) so equal-valued groups — e.g. target-only groups all at 0 —
-	// keep a deterministic order; name-tiebreak the value sort for the same reason.
-	type gv struct {
-		name string
-		val  decimal.Decimal
-	}
-	ordered := make([]gv, 0, len(groups))
-	for _, g := range groups {
-		ordered = append(ordered, gv{g.Name, groupTotals[g.Name]})
-	}
-	sort.SliceStable(ordered, func(i, j int) bool {
-		if !ordered[i].val.Equal(ordered[j].val) {
-			return ordered[i].val.GreaterThan(ordered[j].val)
+	// Include target-only groups at zero and break equal-value ties by name.
+	sort.SliceStable(groups, func(i, j int) bool {
+		vi, vj := groupTotals[groups[i].ID], groupTotals[groups[j].ID]
+		if !vi.Equal(vj) {
+			return vi.GreaterThan(vj)
 		}
-		return ordered[i].name < ordered[j].name
+		return groups[i].Name < groups[j].Name
 	})
 	hundred := decimal.NewFromInt(100)
-	for _, g := range ordered {
-		var target *float64
-		if grp, ok := groupNameTarget(groups, g.name); ok {
-			target = &grp
-		}
+	for _, g := range groups {
+		value := groupTotals[g.ID]
 		var weight *float64
 		if total.IsPositive() {
-			w, _ := hundred.Mul(g.val).Div(total).RoundBank(2).Float64()
+			w, _ := hundred.Mul(value).Div(total).RoundBank(2).Float64()
 			weight = &w
 		}
 		out.Groups = append(out.Groups, snapshotGroup{
-			Name:        g.name,
-			DBTargetPct: target,
-			ValueKRW:    g.val.RoundBank(0).IntPart(),
+			Name:        g.Name,
+			DBTargetPct: &g.TargetPercentage,
+			ValueKRW:    value.RoundBank(0).IntPart(),
 			WeightPct:   weight,
 		})
 	}
@@ -301,14 +284,4 @@ func accountHoldingsValue(a snapshotAccount) int64 {
 		sum += h.ValueKRW
 	}
 	return sum
-}
-
-// groupNameTarget looks up a group's target_percentage by name.
-func groupNameTarget(groups []models.Group, name string) (float64, bool) {
-	for _, g := range groups {
-		if g.Name == name {
-			return g.TargetPercentage, true
-		}
-	}
-	return 0, false
 }

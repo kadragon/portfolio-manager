@@ -142,6 +142,47 @@ func TestBuildSnapshotValuesAndWeights(t *testing.T) {
 	}
 }
 
+func TestBuildSnapshotSameNameGroups(t *testing.T) {
+	ctx := t.Context()
+	c := newSnapshotContainer(t)
+	seedSnapshot(t, c)
+
+	groups, err := c.Groups.ListAll(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range groups {
+		if g.Name == "해외" {
+			name := "국내"
+			if _, err := c.Groups.Update(ctx, g.ID, &name, nil); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+
+	out, err := buildSnapshot(ctx, c, 1400, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Groups) != 3 || out.TotalHoldingsKRW != 2_100_000 {
+		t.Fatalf("got %d groups and %d KRW in holdings", len(out.Groups), out.TotalHoldingsKRW)
+	}
+	for i, want := range []struct {
+		value          int64
+		target, weight float64
+	}{
+		{1_400_000, 30, 65.12},
+		{700_000, 60, 32.56},
+	} {
+		got := out.Groups[i]
+		if got.Name != "국내" || got.ValueKRW != want.value ||
+			got.DBTargetPct == nil || *got.DBTargetPct != want.target ||
+			got.WeightPct == nil || *got.WeightPct != want.weight {
+			t.Errorf("group %d = %+v, want %+v", i, got, want)
+		}
+	}
+}
+
 func TestBuildSnapshotUsesBankersRoundingForValues(t *testing.T) {
 	ctx := context.Background()
 	c := newSnapshotContainer(t)
