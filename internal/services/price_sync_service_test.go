@@ -1465,3 +1465,74 @@ func TestBackfillRangeSharedTicker(t *testing.T) {
 		})
 	}
 }
+
+// A bad timestamp prevents scanning an otherwise valid price. An upsert would
+// replace both the price and timestamp, hiding the read failure.
+func seedUnreadablePrice(t *testing.T, sqlDB *sql.DB, repo *repositories.StockPriceRepository, ticker string, day datex.Date) {
+	t.Helper()
+	seedQuote(t, sqlDB, repo, ticker, day)
+	if _, err := sqlDB.Exec("UPDATE stock_prices SET updated_at = 'invalid' WHERE ticker = ? AND price_date = ?", ticker, day); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func wantOriginalPrice(t *testing.T, sqlDB *sql.DB, ticker string, day datex.Date) {
+	t.Helper()
+	var price int
+	if err := sqlDB.QueryRow("SELECT price FROM stock_prices WHERE ticker = ? AND price_date = ?", ticker, day).Scan(&price); err != nil {
+		t.Fatal(err)
+	}
+	if price != quotePrice {
+		t.Errorf("%s on %s overwritten with %d, want %d", ticker, day.ISO(), price, quotePrice)
+	}
+}
+
+func TestBackfillRangeDatabaseErrors(t *testing.T) {
+	const ticker = "SPY"
+	day := datex.New(2025, 7, 8)
+	for _, failure := range []string{"read", "write"} {
+		t.Run(failure, func(t *testing.T) {
+			sqlDB, repo, stocks, _, deposits := newSyncReposWithDB(t)
+			if failure == "read" {
+				seedUnreadablePrice(t, sqlDB, repo, ticker, day)
+			} else if _, err := sqlDB.Exec(`CREATE TRIGGER reject_price BEFORE INSERT ON stock_prices
+				BEGIN SELECT RAISE(ABORT, 'simulated write failure'); END`); err != nil {
+				t.Fatal(err)
+			}
+			client := &trackingClient{synthesizeRange: true}
+			svc := services.NewPriceSyncService(client, repo, stocks, deposits)
+			result, err := svc.BackfillRange(context.Background(), ticker, day, day)
+			if err == nil || !strings.Contains(err.Error(), ticker) || !strings.Contains(err.Error(), day.ISO()) {
+				t.Errorf("expected dated %s error for %s, got %v", failure, ticker, err)
+			}
+			if result.Saved != 0 || result.Skipped != 0 {
+				t.Errorf("failed point counted as saved or skipped: %+v", result)
+			}
+			if failure == "read" {
+				wantOriginalPrice(t, sqlDB, ticker, day)
+			}
+		})
+	}
+}
+
+func TestPriceSyncUnreadablePrices(t *testing.T) {
+	sqlDB, repo, stocks, _, deposits := newSyncReposWithDB(t)
+	ctx := context.Background()
+	today := datex.New(2025, 8, 20)
+	day := datex.New(2025, 7, 8)
+	seedUnreadablePrice(t, sqlDB, repo, "SPY", today)
+	seedUnreadablePrice(t, sqlDB, repo, "226490", day)
+	// The range prefetch spans the unreadable deposit, then sync retries each date.
+	for _, d := range []datex.Date{datex.New(2025, 7, 7), day, datex.New(2025, 7, 9)} {
+		mustCreateDeposit(t, ctx, deposits, d)
+	}
+	svc := services.NewPriceSyncService(&trackingClient{synthesizeRange: true}, repo, stocks, deposits)
+	svc.SetNowForTest(today.Time.Add(12 * time.Hour))
+	result := mustSyncOnce(t, ctx, svc)
+	if result.UnsavedPrices != 1 || result.UnpricedBenchmarkDates != 1 {
+		t.Errorf("expected one unsaved quote and one unpriced deposit date, got %+v", result)
+	}
+	wantOriginalPrice(t, sqlDB, "SPY", today)
+	wantOriginalPrice(t, sqlDB, "226490", day)
+	wantPrice(t, repo, "QQQ", today, 100)
+}
