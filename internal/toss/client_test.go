@@ -161,6 +161,32 @@ func TestFetchAccountSnapshotEmptyAccountSeq(t *testing.T) {
 	}
 }
 
+func TestFetchAccountSnapshotRejectsMalformedNumbers(t *testing.T) {
+	for _, tc := range []struct{ field, qty, cash string }{
+		{"quantity", "unknown", "0"},
+		{"quantity", "", "0"},
+		{"cashBuyingPower", "1.5", "unknown"},
+		{"cashBuyingPower", "1.5", ""},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			srv := tokenOnlyServer(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/v1/buying-power":
+					fmt.Fprintf(w, `{"result":{"currency":%q,"cashBuyingPower":%q}}`, r.URL.Query().Get("currency"), tc.cash)
+				case "/api/v1/holdings":
+					fmt.Fprintf(w, `{"result":{"items":[{"symbol":"MSFT","quantity":"2"},{"symbol":"AAPL","quantity":%q}]}}`, tc.qty)
+				}
+			})
+			t.Cleanup(srv.Close)
+			client := NewClient(srv.Client(), srv.URL, "cid", "secret")
+			snap, err := client.FetchAccountSnapshot("1", "")
+			if err == nil || !strings.Contains(err.Error(), tc.field) {
+				t.Fatalf("want %s error, got %v with %d holdings and cash %s", tc.field, err, len(snap.Holdings), snap.CashBalance)
+			}
+		})
+	}
+}
+
 func TestFetchAccountSnapshotUSDZero(t *testing.T) {
 	srv := tokenOnlyServer(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
