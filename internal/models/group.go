@@ -3,6 +3,7 @@
 package models
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/kadragon/portfolio-manager/internal/uuidx"
@@ -15,4 +16,19 @@ type Group struct {
 	TargetPercentage float64
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
+}
+
+// MatchGroupName returns the unique exact match, or nil for an unknown name.
+func MatchGroupName(groups []Group, name string) (*Group, error) {
+	var match *Group
+	for i := range groups {
+		if groups[i].Name != name {
+			continue
+		}
+		if match != nil {
+			return nil, fmt.Errorf("group name %q is ambiguous: multiple groups match", name)
+		}
+		match = &groups[i]
+	}
+	return match, nil
 }

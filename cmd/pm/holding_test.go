@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/kadragon/portfolio-manager/internal/container"
@@ -355,5 +356,25 @@ func TestHoldingListTickerFilterAndBrief(t *testing.T) {
 	}
 	if len(rows) != 1 || rows[0].Ticker != "MSFT" {
 		t.Fatalf("JSON rows = %+v, want only MSFT", rows)
+	}
+}
+
+func TestHoldingAmbiguousTicker(t *testing.T) {
+	ctx := context.Background()
+	c := newHoldingContainer(t)
+	acc, first := holdingFixtures(t, ctx, c)
+	second, err := c.Stocks.Create(ctx, first.Ticker, mustGroup(t, ctx, c, "other").ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = runHolding(ctx, c, []string{"add-by-ticker", "-account", acc.Name, "-ticker", "aapl", "-qty", "1"})
+	if err == nil || !strings.Contains(err.Error(), "ambiguous") {
+		t.Fatalf("want ambiguous ticker error, got %v", err)
+	}
+	if err := runHolding(ctx, c, []string{"add", "-account", acc.Name, "-stock", second.ID.String(), "-qty", "1"}); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := c.Holdings.ListAll(ctx); err != nil || len(rows) != 1 || rows[0].StockID != second.ID {
+		t.Fatalf("want only the explicit stock: %v, %v", rows, err)
 	}
 }

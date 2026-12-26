@@ -6,6 +6,7 @@ package sqlc
 
 import (
 	"context"
+	"database/sql"
 
 	"github.com/kadragon/portfolio-manager/internal/datex"
 	"github.com/kadragon/portfolio-manager/internal/uuidx"
@@ -41,7 +42,6 @@ type Querier interface {
 	GetGroup(ctx context.Context, id uuidx.UUID) (Group, error)
 	GetHoldingByID(ctx context.Context, id uuidx.UUID) (Holding, error)
 	GetStockByID(ctx context.Context, id uuidx.UUID) (Stock, error)
-	GetStockByTicker(ctx context.Context, ticker string) (Stock, error)
 	GetStockPriceByTickerAndDate(ctx context.Context, arg GetStockPriceByTickerAndDateParams) (StockPrice, error)
 	GetStockPriceOnOrBeforeDate(ctx context.Context, arg GetStockPriceOnOrBeforeDateParams) (StockPrice, error)
 	ListAccounts(ctx context.Context) ([]Account, error)
@@ -56,6 +56,8 @@ type Querier interface {
 	ListRecentOrderExecutions(ctx context.Context, limit int64) ([]OrderExecution, error)
 	ListStockPricesByTickerRange(ctx context.Context, arg ListStockPricesByTickerRangeParams) ([]StockPrice, error)
 	ListStocksByGroup(ctx context.Context, groupID uuidx.UUID) ([]Stock, error)
+	ListStocksByTicker(ctx context.Context, ticker string) ([]Stock, error)
+	ListTickerExchanges(ctx context.Context, ticker string) ([]sql.NullString, error)
 	UpdateAccount(ctx context.Context, arg UpdateAccountParams) (Account, error)
 	UpdateAccountCashBalances(ctx context.Context, arg UpdateAccountCashBalancesParams) (Account, error)
 	UpdateDeposit(ctx context.Context, arg UpdateDepositParams) (Deposit, error)

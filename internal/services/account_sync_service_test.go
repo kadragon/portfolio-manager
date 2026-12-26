@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/kadragon/portfolio-manager/internal/models"
@@ -659,5 +660,52 @@ func TestLogEvent_WritesFile(t *testing.T) {
 	}
 	if len(data) == 0 {
 		t.Error("log file is empty")
+	}
+}
+
+func TestSyncAccount_AmbiguousReference(t *testing.T) {
+	for _, ref := range []string{"ticker", "group"} {
+		t.Run(ref, func(t *testing.T) {
+			account := makeTestAccount()
+			accts := &mockSyncAccountRepo{}
+			hlds := &mockSyncHoldingRepo{}
+			stocks := &mockSyncStockRepo{}
+			groups := &mockSyncGroupRepo{}
+			if ref == "ticker" {
+				id := newTestUUID()
+				stocks.all = []models.Stock{{ID: id, Ticker: "TEST"}, {ID: newTestUUID(), Ticker: "TEST"}}
+				hlds.existing = []models.Holding{{ID: newTestUUID(), AccountID: account.ID, StockID: id, Quantity: mustDecimal("1")}}
+			} else {
+				groups.all = []models.Group{{ID: newTestUUID(), Name: "sync"}, {ID: newTestUUID(), Name: "sync"}}
+			}
+			bc := &mockBalanceClient{snapshot: models.KisAccountSnapshot{
+				Holdings: []models.KisHoldingPosition{{Ticker: "TEST", Quantity: mustDecimal("2")}},
+			}}
+			svc := makeSyncSvc(bc, accts, hlds, stocks, groups)
+			svc.SetDefaultGroupName("sync")
+			if _, err := svc.SyncAccount(context.Background(), account, "12345678", "01", false); err == nil || !strings.Contains(err.Error(), "ambiguous") {
+				t.Errorf("want ambiguity error, got %v", err)
+			}
+			if len(accts.updated)+len(hlds.updated)+len(hlds.created)+len(hlds.deleted)+len(stocks.created)+len(groups.created) != 0 {
+				t.Error("ambiguous sync wrote to repositories")
+			}
+		})
+	}
+}
+
+func TestSyncAccount_RepeatedPositions(t *testing.T) {
+	stocks := &mockSyncStockRepo{all: []models.Stock{
+		{ID: newTestUUID(), Ticker: "OTHER"}, {ID: newTestUUID(), Ticker: "OTHER"}, {ID: newTestUUID(), Ticker: "TEST"},
+	}}
+	bc := &mockBalanceClient{snapshot: models.KisAccountSnapshot{Holdings: []models.KisHoldingPosition{
+		{Ticker: "TEST", Quantity: mustDecimal("1")}, {Ticker: "TEST", Quantity: mustDecimal("2")},
+	}}}
+	hlds := &mockSyncHoldingRepo{}
+	svc := makeSyncSvc(bc, &mockSyncAccountRepo{}, hlds, stocks, &mockSyncGroupRepo{})
+	if _, err := svc.SyncAccount(context.Background(), makeTestAccount(), "12345678", "01", false); err != nil {
+		t.Fatal(err)
+	}
+	if len(hlds.created) != 1 || hlds.created[0].stockID != stocks.all[2].ID || hlds.created[0].quantity.String() != "3" {
+		t.Fatalf("expected one holding with quantity 3, got %v", hlds.created)
 	}
 }

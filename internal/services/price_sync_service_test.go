@@ -20,6 +20,7 @@ import (
 
 // trackingClient records which tickers were fetched.
 type trackingClient struct {
+	lastExchange      string
 	mu                sync.Mutex
 	priceCalls        []string
 	histCalls         []string
@@ -89,8 +90,9 @@ func (c *trackingClient) histKeyCountFor(ticker string, date datex.Date) int {
 	return n
 }
 
-func (c *trackingClient) GetPrice(ticker, _ string) (services.PriceQuote, error) {
+func (c *trackingClient) GetPrice(ticker, exchange string) (services.PriceQuote, error) {
 	c.mu.Lock()
+	c.lastExchange = exchange
 	defer c.mu.Unlock()
 	c.priceCalls = append(c.priceCalls, ticker)
 	if c.quoteErrTickers[ticker] {
@@ -1429,5 +1431,37 @@ func TestPriceSyncServiceCountsUnsavedCurrentPrices(t *testing.T) {
 	}
 	if got := mustSyncOnce(t, ctx, svc).UnsavedPrices; got != 1 {
 		t.Errorf("UnsavedPrices = %d, want 1", got)
+	}
+}
+
+func TestBackfillRangeSharedTicker(t *testing.T) {
+	for _, tc := range []struct{ second, want string }{{"NAS", "NAS"}, {"NYS", ""}} {
+		t.Run(tc.second, func(t *testing.T) {
+			prices, stocks, groups, deposits := newSyncRepos(t)
+			ctx := context.Background()
+			for name, exchange := range map[string]string{"one": "NAS", "two": tc.second} {
+				g, err := groups.Create(ctx, name, 0)
+				if err != nil {
+					t.Fatal(err)
+				}
+				s, err := stocks.Create(ctx, "AAPL", g.ID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := stocks.UpdateExchange(ctx, s.ID, exchange); err != nil {
+					t.Fatal(err)
+				}
+			}
+			day := datex.New(2026, 6, 1)
+			client := &trackingClient{
+				quotesByTicker: map[string]services.PriceQuote{"AAPL": {Symbol: "AAPL", Currency: "USD", Price: 200}},
+				rangeByTicker:  map[string][]services.HistoricalPricePoint{"AAPL": {{Date: day, Price: 190}}},
+			}
+			svc := services.NewPriceSyncService(client, prices, stocks, deposits)
+			result, err := svc.BackfillRange(ctx, "AAPL", day, day)
+			if err != nil || result.Saved != 1 || client.lastExchange != tc.want {
+				t.Fatalf("saved=%d, exchange=%q (want %q), err=%v", result.Saved, client.lastExchange, tc.want, err)
+			}
+		})
 	}
 }
