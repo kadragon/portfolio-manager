@@ -719,3 +719,36 @@ func TestPortfolioAnnualizationKST(t *testing.T) {
 		}
 	})
 }
+
+func TestPortfolioAnnualizationOverflow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newPortfolioContainer(t)
+		ctx := context.Background()
+		yesterday := datex.FromTime(time.Now().AddDate(0, 0, -1))
+		if _, err := c.Deposits.Create(ctx, numeric.FromInt(100), yesterday, sql.NullString{}); err != nil {
+			t.Fatal(err)
+		}
+		account, err := c.Accounts.Create(ctx, "cash", numeric.FromInt(1000))
+		if err != nil {
+			t.Fatal(err)
+		}
+		summary, err := c.Portfolio.GetPortfolioSummary(ctx, false, services.BenchmarkModeLumpSum)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if summary.ReturnRate == nil || summary.ReturnRate.String() != "900" || summary.AnnualizedReturnRate != nil {
+			t.Errorf("one-day tenfold gain: return = %v, annualized = %v, want 900 and nil", summary.ReturnRate, summary.AnnualizedReturnRate)
+		}
+
+		if _, err := c.Accounts.UpdateNameCash(ctx, account.ID, account.Name, numeric.FromInt(100)); err != nil {
+			t.Fatal(err)
+		}
+		summary, err = c.Portfolio.GetPortfolioSummary(ctx, false, services.BenchmarkModeLumpSum)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if summary.AnnualizedReturnRate == nil || !summary.AnnualizedReturnRate.IsZero() {
+			t.Errorf("flat return: annualized = %v, want 0", summary.AnnualizedReturnRate)
+		}
+	})
+}

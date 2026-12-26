@@ -197,8 +197,10 @@ func (s *PortfolioService) GetPortfolioSummary(ctx context.Context, includeChang
 			if daysElapsed > 0 {
 				ratio, _ := totalAssets.Div(totalInvested.Decimal).Float64()
 				annualizedRatio := math.Pow(ratio, 365.0/float64(daysElapsed))
-				ar, _ := numeric.FromString(fmt.Sprintf("%.10f", (annualizedRatio-1)*100))
-				annualizedReturn = &ar
+				// A short history can overflow the annualized percentage. Only a flat return should report zero.
+				if ar, err := numeric.FromString(fmt.Sprintf("%.10f", (annualizedRatio-1)*100)); err == nil {
+					annualizedReturn = &ar
+				}
 			}
 		}
 	}
