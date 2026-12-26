@@ -41,6 +41,9 @@ jobs:
       - name: go build
         run: go build ./...
 
+      - name: Test CLI, container and models outside the coverage gate
+        run: go test ./cmd/... ./internal/container ./internal/models
+
       - name: go test (coverage gate 85%)
         run: |
           PKGS=$(go list ./... | grep -vE '/(db/sqlc|cmd|container|models)($|/)' | tr '\n' ' ')
