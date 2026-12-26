@@ -40,6 +40,10 @@ func (s *PriceService) WithTodayProvider(fn func() time.Time) *PriceService {
 // what LatestPrice finds. Returns zero when that is absent or not positive.
 func (s *PriceService) GetStockPrice(ctx context.Context, ticker string) (numeric.Decimal, string, string) {
 	sp, _ := s.LatestPrice(ctx, ticker)
+	return priceFields(sp)
+}
+
+func priceFields(sp *models.StockPrice) (numeric.Decimal, string, string) {
 	if sp == nil || !sp.Price.IsPositive() {
 		return numeric.Zero, "KRW", ""
 	}
