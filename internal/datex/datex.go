@@ -89,3 +89,11 @@ func (d Date) Value() (driver.Value, error) {
 	}
 	return d.ISO(), nil
 }
+
+// DaysBetween counts calendar days by comparing both dates at UTC midnight.
+// SQLite may attach a different time zone to a scanned date.
+func DaysBetween(earlier, later Date) int {
+	e := time.Date(earlier.Year(), earlier.Month(), earlier.Day(), 0, 0, 0, 0, time.UTC)
+	l := time.Date(later.Year(), later.Month(), later.Day(), 0, 0, 0, 0, time.UTC)
+	return int(l.Sub(e).Hours() / 24)
+}
