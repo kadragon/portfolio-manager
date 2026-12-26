@@ -1,7 +1,6 @@
 package kis
 
 import (
-	"encoding/json"
 	"strings"
 
 	"github.com/kadragon/portfolio-manager/internal/datex"
@@ -76,22 +75,7 @@ func (c *DomesticPriceClient) fetchDaily(ticker, start, end string) ([]byte, err
 // parseDomesticHistoricalRange keeps a dated row whose close is unusable, with
 // Price 0: dropping it would make a session look like a market closure.
 func parseDomesticHistoricalRange(data []byte) []HistoricalPoint {
-	var raw map[string]json.RawMessage
-	if json.Unmarshal(data, &raw) != nil {
-		return nil
-	}
-
-	var items []map[string]string
-	for _, key := range []string{"output2", "output"} {
-		blob, ok := raw[key]
-		if !ok {
-			continue
-		}
-		if json.Unmarshal(blob, &items) == nil && len(items) > 0 {
-			break
-		}
-	}
-
+	items := historicalRows(data, "output2", "output")
 	points := make([]HistoricalPoint, 0, len(items))
 	for _, item := range items {
 		d, err := parseKISDate(item["stck_bsop_date"])
@@ -104,29 +88,7 @@ func parseDomesticHistoricalRange(data []byte) []HistoricalPoint {
 }
 
 func parseDomesticHistorical(data []byte, targetStr string) float64 {
-	var raw map[string]json.RawMessage
-	if json.Unmarshal(data, &raw) != nil {
-		return 0
-	}
-
-	// API returns output2 for chart data; fall back to output if absent.
-	var items []map[string]string
-	for _, key := range []string{"output2", "output"} {
-		blob, ok := raw[key]
-		if !ok {
-			continue
-		}
-		if json.Unmarshal(blob, &items) == nil && len(items) > 0 {
-			break
-		}
-		// Single-object fallback
-		var single map[string]string
-		if json.Unmarshal(blob, &single) == nil {
-			items = []map[string]string{single}
-			break
-		}
-	}
-
+	items := historicalRows(data, "output2", "output")
 	for _, item := range items {
 		if item["stck_bsop_date"] == targetStr {
 			return parseDomesticClose(item)
