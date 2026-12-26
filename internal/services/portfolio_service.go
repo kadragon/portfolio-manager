@@ -101,7 +101,11 @@ func (s *PortfolioService) GetPortfolioSummary(ctx context.Context, includeChang
 			if !ok || qty.IsZero() {
 				continue
 			}
-			price, currency, name := s.priceService.GetStockPrice(ctx, stock.Ticker)
+			latest, err := s.priceService.LatestPrice(ctx, stock.Ticker)
+			if err != nil {
+				return nil, fmt.Errorf("read price for %s: %w", stock.Ticker, err)
+			}
+			price, currency, name := priceFields(latest)
 			if name == "" {
 				name = stock.Name
 			}

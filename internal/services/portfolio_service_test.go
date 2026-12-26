@@ -649,3 +649,36 @@ func TestGetPortfolioSummaryReadErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestPortfolioHoldingPriceRead(t *testing.T) {
+	ctx := t.Context()
+	c := newPortfolioContainer(t)
+	group, err := c.Groups.Create(ctx, "Equities", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stock, err := c.Stocks.Create(ctx, "005930", group.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	account, err := c.Accounts.Create(ctx, "Brokerage", numeric.Zero)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Holdings.Create(ctx, account.ID, stock.ID, numeric.FromInt(10)); err != nil {
+		t.Fatal(err)
+	}
+	ps := services.NewPortfolioService(c.Groups, c.Stocks, c.Holdings, c.Accounts, c.Deposits, services.NewPriceService(c.StockPrices), nil)
+	summary, err := ps.GetPortfolioSummary(ctx, false, services.BenchmarkModeLumpSum)
+	if err != nil || summary == nil || len(summary.Holdings) != 1 || !summary.TotalStockValue.IsZero() {
+		t.Fatalf("missing price: got summary=%v err=%v, want one unpriced holding", summary, err)
+	}
+
+	if _, err := c.DB.ExecContext(ctx, "DROP TABLE stock_prices"); err != nil {
+		t.Fatal(err)
+	}
+	summary, err = ps.GetPortfolioSummary(ctx, false, services.BenchmarkModeLumpSum)
+	if summary != nil || err == nil || !strings.Contains(err.Error(), stock.Ticker) || !strings.Contains(err.Error(), "stock_prices") {
+		t.Fatalf("failed price read: got summary=%v err=%v, want no summary and ticker with database error", summary != nil, err)
+	}
+}
