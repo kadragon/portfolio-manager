@@ -78,25 +78,32 @@ func (c *Client) FetchAccountSnapshot(accountSeq, _ string) (models.KisAccountSn
 		return models.KisAccountSnapshot{}, err
 	}
 
+	holdings, err := aggregateHoldings(overview.Items)
+	if err != nil {
+		return models.KisAccountSnapshot{}, err
+	}
 	return models.KisAccountSnapshot{
 		CashBalance:    cashBalance,
 		CashBalanceKRW: &cashBalanceKRW,
 		CashBalanceUSD: &cashBalanceUSD,
 		USDKRWRate:     usdKRWRate,
-		Holdings:       aggregateHoldings(overview.Items),
+		Holdings:       holdings,
 	}, nil
 }
 
 // aggregateHoldings merges Toss holdings items by symbol (summing quantity),
 // drops non-positive-quantity items, and sorts the result by symbol.
-func aggregateHoldings(items []HoldingsItem) []models.KisHoldingPosition {
+func aggregateHoldings(items []HoldingsItem) ([]models.KisHoldingPosition, error) {
 	bySymbol := map[string]models.KisHoldingPosition{}
 	for _, item := range items {
 		symbol := strings.ToUpper(strings.TrimSpace(item.Symbol))
 		if symbol == "" {
 			continue
 		}
-		qty := parseDecimal(item.Quantity)
+		qty, err := decimal.NewFromString(strings.TrimSpace(item.Quantity))
+		if err != nil {
+			return nil, fmt.Errorf("toss holdings: invalid quantity for %s", symbol)
+		}
 		if !qty.IsPositive() {
 			continue
 		}
@@ -119,7 +126,7 @@ func aggregateHoldings(items []HoldingsItem) []models.KisHoldingPosition {
 	for _, symbol := range symbols {
 		holdings = append(holdings, bySymbol[symbol])
 	}
-	return holdings
+	return holdings, nil
 }
 
 // fetchCashBalances returns (total KRW-equivalent cash, KRW cash, USD cash,
@@ -154,7 +161,10 @@ func (c *Client) buyingPowerDecimal(ctx context.Context, accountSeq, currency st
 	if !strings.EqualFold(resp.Currency, currency) {
 		return numeric.Decimal{}, fmt.Errorf("toss buying-power: unexpected currency %q", resp.Currency)
 	}
-	power := numeric.Wrap(parseDecimal(resp.CashBuyingPower))
+	power, err := numeric.FromString(strings.TrimSpace(resp.CashBuyingPower))
+	if err != nil {
+		return numeric.Decimal{}, fmt.Errorf("toss buying-power: invalid %s cashBuyingPower", currency)
+	}
 	if power.IsNegative() {
 		return numeric.Decimal{}, fmt.Errorf("toss buying-power: negative %s cashBuyingPower %q", currency, resp.CashBuyingPower)
 	}
@@ -170,11 +180,11 @@ func (c *Client) GetUSDKRWRate(ctx context.Context) (numeric.Decimal, error) {
 	if !strings.EqualFold(resp.BaseCurrency, "USD") || !strings.EqualFold(resp.QuoteCurrency, "KRW") {
 		return numeric.Decimal{}, fmt.Errorf("toss exchange-rate: unexpected pair %q/%q", resp.BaseCurrency, resp.QuoteCurrency)
 	}
-	rate := parseDecimal(resp.Rate)
-	if !rate.IsPositive() {
+	rate, err := numeric.FromString(strings.TrimSpace(resp.Rate))
+	if err != nil || !rate.IsPositive() {
 		return numeric.Decimal{}, fmt.Errorf("toss exchange-rate: invalid USD/KRW rate %q", resp.Rate)
 	}
-	return numeric.Wrap(rate), nil
+	return rate, nil
 }
 
 func (c *Client) accessToken(ctx context.Context) (string, error) {
@@ -219,12 +229,4 @@ func (c *Client) accessToken(ctx context.Context) (string, error) {
 	c.token = tr.AccessToken
 	c.expiresAt = now.Add(time.Duration(tr.ExpiresIn) * time.Second)
 	return c.token, nil
-}
-
-func parseDecimal(s string) decimal.Decimal {
-	d, err := decimal.NewFromString(strings.TrimSpace(s))
-	if err != nil {
-		return decimal.Zero
-	}
-	return d
 }

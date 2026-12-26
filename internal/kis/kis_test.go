@@ -667,67 +667,97 @@ func TestRaiseBizError(t *testing.T) {
 }
 
 func TestParseCashBalance(t *testing.T) {
+	mustParse := func(row map[string]any) string {
+		t.Helper()
+		balance, err := parseCashBalance(row)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return balance.String()
+	}
+
 	// prvs_rcdl_excc_amt (D+2) wins over all other keys
 	row0 := map[string]any{"prvs_rcdl_excc_amt": "400000", "dnca_tot_amt": "500000", "ord_psbl_cash": "300000"}
-	got0 := parseCashBalance(row0)
-	if got0.String() != "400000" {
+	got0 := mustParse(row0)
+	if got0 != "400000" {
 		t.Errorf("prvs_rcdl_excc_amt key: got %v, want 400000", got0)
 	}
 
 	// prvs_rcdl_excc_amt = "0" → returns 0 (real zero balance, terminates chain)
 	row0b := map[string]any{"prvs_rcdl_excc_amt": "0", "dnca_tot_amt": "500000"}
-	got0b := parseCashBalance(row0b)
-	if got0b.String() != "0" {
+	got0b := mustParse(row0b)
+	if got0b != "0" {
 		t.Errorf("prvs_rcdl_excc_amt=0 key: got %v, want 0", got0b)
 	}
 
 	// prvs_rcdl_excc_amt = "" → skips, falls through to dnca_tot_amt
 	rowEmptyStr := map[string]any{"prvs_rcdl_excc_amt": "", "dnca_tot_amt": "500000"}
-	gotEmptyStr := parseCashBalance(rowEmptyStr)
-	if gotEmptyStr.String() != "500000" {
+	gotEmptyStr := mustParse(rowEmptyStr)
+	if gotEmptyStr != "500000" {
 		t.Errorf("prvs_rcdl_excc_amt empty string: got %v, want 500000", gotEmptyStr)
 	}
 
 	// prvs_rcdl_excc_amt = nil → skips, falls through to dnca_tot_amt
 	rowNil := map[string]any{"prvs_rcdl_excc_amt": nil, "dnca_tot_amt": "500000"}
-	gotNil := parseCashBalance(rowNil)
-	if gotNil.String() != "500000" {
+	gotNil := mustParse(rowNil)
+	if gotNil != "500000" {
 		t.Errorf("prvs_rcdl_excc_amt nil: got %v, want 500000", gotNil)
 	}
 
 	// prvs_rcdl_excc_amt absent → falls back to dnca_tot_amt
 	row := map[string]any{"dnca_tot_amt": "500000", "ord_psbl_cash": "300000"}
-	got := parseCashBalance(row)
-	if got.String() != "500000" {
+	got := mustParse(row)
+	if got != "500000" {
 		t.Errorf("dnca_tot_amt fallback: got %v, want 500000", got)
 	}
 
 	// dnca_tot_amt = "0" → returns 0 (key-existence wins)
 	row2 := map[string]any{"dnca_tot_amt": "0", "ord_psbl_cash": "300000"}
-	got2 := parseCashBalance(row2)
-	if got2.String() != "0" {
+	got2 := mustParse(row2)
+	if got2 != "0" {
 		t.Errorf("dnca_tot_amt=0 key: got %v, want 0", got2)
 	}
 
 	// ord_psbl_cash fallback
 	row3 := map[string]any{"ord_psbl_cash": "200000"}
-	got3 := parseCashBalance(row3)
-	if got3.String() != "200000" {
+	got3 := mustParse(row3)
+	if got3 != "200000" {
 		t.Errorf("ord_psbl_cash fallback: got %v, want 200000", got3)
 	}
 
 	// tot_dnca_amt fallback
 	row4 := map[string]any{"tot_dnca_amt": "100000"}
-	got4 := parseCashBalance(row4)
-	if got4.String() != "100000" {
+	got4 := mustParse(row4)
+	if got4 != "100000" {
 		t.Errorf("tot_dnca_amt fallback: got %v, want 100000", got4)
 	}
 
 	// No key → zero
 	row5 := map[string]any{"other_key": "999"}
-	got5 := parseCashBalance(row5)
-	if got5.String() != "0" {
+	got5 := mustParse(row5)
+	if got5 != "0" {
 		t.Errorf("no key: got %v, want 0", got5)
+	}
+}
+
+func TestFetchAccountSnapshotRejectsMalformedNumbers(t *testing.T) {
+	for _, tc := range []struct{ field, qty, cash string }{
+		{"hldg_qty", "unknown", "100"},
+		{"hldg_qty", "", "100"},
+		{"prvs_rcdl_excc_amt", "5", "unknown"},
+	} {
+		t.Run(tc.field, func(t *testing.T) {
+			client, baseURL := makeClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprintf(w, `{"rt_cd":"0",
+					"output1":[{"pdno":"005930","hldg_qty":"10"},{"pdno":"000660","hldg_qty":%q}],
+					"output2":[{"prvs_rcdl_excc_amt":%q,"dnca_tot_amt":"500"}]}`, tc.qty, tc.cash)
+			}))
+			bc := &DomesticBalanceClient{Session: testSession(client, baseURL, "real", makeManager(t, "tok"))}
+			snap, err := bc.FetchAccountSnapshot("12345678", "01")
+			if err == nil || !strings.Contains(err.Error(), tc.field) {
+				t.Fatalf("want %s error, got %v with %d holdings and cash %s", tc.field, err, len(snap.Holdings), snap.CashBalance)
+			}
+		})
 	}
 }
 

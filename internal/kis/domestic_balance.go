@@ -54,8 +54,14 @@ func (c *DomesticBalanceClient) FetchAccountSnapshot(cano, acntPrdtCd string) (m
 
 		for _, item := range output1 {
 			ticker := strings.TrimSpace(strVal(item, "pdno"))
-			qty := parseDecimal(strVal(item, "hldg_qty"))
-			if ticker == "" || !qty.IsPositive() {
+			if ticker == "" {
+				continue
+			}
+			qty, err := decimal.NewFromString(strings.TrimSpace(strVal(item, "hldg_qty")))
+			if err != nil {
+				return models.KisAccountSnapshot{}, fmt.Errorf("KIS balance: invalid hldg_qty for %s", ticker)
+			}
+			if !qty.IsPositive() {
 				continue
 			}
 			if prev, ok := holdingQty[ticker]; ok {
@@ -72,7 +78,10 @@ func (c *DomesticBalanceClient) FetchAccountSnapshot(cano, acntPrdtCd string) (m
 		}
 
 		if len(output2) > 0 {
-			cashBalance = parseCashBalance(output2[0])
+			cashBalance, err = parseCashBalance(output2[0])
+			if err != nil {
+				return models.KisAccountSnapshot{}, err
+			}
 		}
 
 		if resp.header.Get("tr_cont") != "M" {
@@ -115,15 +124,19 @@ func balanceTrIDForEnv(env string) (string, error) {
 // dnca_tot_amt → ord_psbl_cash → tot_dnca_amt.
 // "0" terminates the chain and returns 0 (real zero balance).
 // Nil or empty string skips the key and falls through to the next candidate.
-func parseCashBalance(row map[string]any) numeric.Decimal {
+func parseCashBalance(row map[string]any) (numeric.Decimal, error) {
 	for _, key := range []string{"prvs_rcdl_excc_amt", "dnca_tot_amt", "ord_psbl_cash", "tot_dnca_amt"} {
-		if v, ok := row[key]; ok && v != nil {
-			if s := strings.TrimSpace(fmt.Sprintf("%v", v)); s != "" {
-				return numeric.Wrap(parseDecimal(s))
-			}
+		s := strings.TrimSpace(strVal(row, key))
+		if s == "" {
+			continue
 		}
+		balance, err := numeric.FromString(s)
+		if err != nil {
+			return numeric.Zero, fmt.Errorf("KIS balance: invalid %s", key)
+		}
+		return balance, nil
 	}
-	return numeric.Zero
+	return numeric.Zero, nil
 }
 
 func parseDecimal(s string) decimal.Decimal {
