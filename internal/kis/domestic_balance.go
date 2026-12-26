@@ -23,8 +23,9 @@ func (c *DomesticBalanceClient) FetchAccountSnapshot(cano, acntPrdtCd string) (m
 		return models.KisAccountSnapshot{}, err
 	}
 
-	fk100 := ""
-	nk100 := ""
+	type cursor struct{ fk, nk string }
+	var page cursor
+	seen := map[cursor]bool{page: true}
 	var headers map[string]string
 	cashBalance := numeric.Zero
 	holdingQty := map[string]decimal.Decimal{} // ticker → aggregated qty
@@ -41,8 +42,8 @@ func (c *DomesticBalanceClient) FetchAccountSnapshot(cano, acntPrdtCd string) (m
 			"FUND_STTL_ICLD_YN":     "N",
 			"FNCG_AMT_AUTO_RDPT_YN": "N",
 			"PRCS_DVSN":             "00",
-			"CTX_AREA_FK100":        fk100,
-			"CTX_AREA_NK100":        nk100,
+			"CTX_AREA_FK100":        page.fk,
+			"CTX_AREA_NK100":        page.nk,
 		}
 		resp, err := c.Session.get("/uapi/domestic-stock/v1/trading/inquire-balance", trID, params, headers)
 		if err != nil {
@@ -84,11 +85,17 @@ func (c *DomesticBalanceClient) FetchAccountSnapshot(cano, acntPrdtCd string) (m
 			}
 		}
 
-		if resp.header.Get("tr_cont") != "M" {
+		// KIS inquire-balance uses F and M for pages with more results.
+		if cont := resp.header.Get("tr_cont"); cont != "F" && cont != "M" {
 			break
 		}
-		fk100 = strings.TrimSpace(strVal(resp.data, "ctx_area_fk100"))
-		nk100 = strings.TrimSpace(strVal(resp.data, "ctx_area_nk100"))
+		page.fk = strings.TrimSpace(strVal(resp.data, "ctx_area_fk100"))
+		page.nk = strings.TrimSpace(strVal(resp.data, "ctx_area_nk100"))
+		// Replaying a page would count its positions twice.
+		if seen[page] {
+			return models.KisAccountSnapshot{}, fmt.Errorf("KIS balance: repeated continuation cursor")
+		}
+		seen[page] = true
 		headers = map[string]string{"tr_cont": "N"}
 	}
 
