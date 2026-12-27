@@ -1,5 +1,9 @@
 .PHONY: go-tools go-gen go-build go-vet go-test go-cover go-lint go-check
 
+# CodeQL autobuild runs bare make. Build this module and leave sqlc installation to CI.
+ifeq ($(CODEQL_ACTION_INIT_HAS_RUN),true)
+.DEFAULT_GOAL := go-build
+endif
 
 GOBIN := $(shell go env GOPATH)/bin
 
