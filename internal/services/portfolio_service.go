@@ -281,8 +281,8 @@ func (s *PortfolioService) computeTimingMatchedBenchmarkReturns(ctx context.Cont
 // timingMatchedReturn is the per-benchmark simulation behind
 // computeTimingMatchedBenchmarkReturns; nil means "not fully priceable".
 func (s *PortfolioService) timingMatchedReturn(ctx context.Context, ticker string, deposits []models.Deposit) *numeric.Decimal {
-	currentPrice, _, _ := s.priceService.GetStockPrice(ctx, ticker)
-	if !currentPrice.IsPositive() {
+	currentPrice, currency, _ := s.priceService.GetStockPrice(ctx, ticker)
+	if currency != "KRW" || !currentPrice.IsPositive() {
 		return nil
 	}
 
@@ -294,14 +294,14 @@ func (s *PortfolioService) timingMatchedReturn(ctx context.Context, ticker strin
 			// Nothing to replay, and no price lookup to risk failing on.
 			continue
 		}
-		buyPrice, priceDate := s.priceService.GetPriceOnOrBefore(ctx, ticker, d.DepositDate)
-		if buyPrice == nil || staleBenchmarkPrice(priceDate, d.DepositDate) {
+		close := s.priceService.getOnOrBefore(ctx, ticker, d.DepositDate)
+		if close == nil || close.Currency != currency || staleBenchmarkPrice(close.PriceDate, d.DepositDate) {
 			return nil
 		}
 		// A negative amount (withdrawal/correction) sells units at that date's
 		// price rather than only shrinking the base: keeping the units while the
 		// denominator drops would fabricate benchmark return out of a withdrawal.
-		units = numeric.Wrap(units.Add(d.Amount.Div(buyPrice.Decimal)))
+		units = numeric.Wrap(units.Add(d.Amount.Div(close.Price.Decimal)))
 	}
 	if !invested.IsPositive() {
 		return nil

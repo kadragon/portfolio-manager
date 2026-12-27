@@ -804,3 +804,36 @@ func TestPortfolioExcludesFutureDepositsUntilKSTMidnight(t *testing.T) {
 		}
 	})
 }
+
+func TestDashboardSkipsIncompatiblePriceCurrencies(t *testing.T) {
+	ctx := t.Context()
+	c := newPortfolioContainer(t)
+	start, today := datex.New(2026, 5, 29), datex.New(2026, 6, 1)
+	c.Prices.WithTodayProvider(func() time.Time { return today.Time })
+	if _, err := c.Deposits.Create(ctx, numeric.FromInt(100), start, sql.NullString{}); err != nil {
+		t.Fatal(err)
+	}
+	// pm price set can change the currency on one date without changing the series.
+	for _, row := range []struct{ ticker, past, current string }{
+		{"226490", "USD", "KRW"}, {"360750", "KRW", "USD"},
+	} {
+		if _, err := c.StockPrices.Save(ctx, row.ticker, start, numeric.FromInt(10), row.past, "", sql.NullString{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.StockPrices.Save(ctx, row.ticker, today, numeric.FromInt(14000), row.current, "", sql.NullString{}); err != nil {
+			t.Fatal(err)
+		}
+		if rate, ok := c.Prices.GetStockChangeRates(ctx, row.ticker, []string{"1d"})["1d"]; ok {
+			t.Errorf("%s: change across currencies = %v", row.ticker, rate)
+		}
+	}
+	for _, mode := range []services.BenchmarkMode{services.BenchmarkModeLumpSum, services.BenchmarkModeTimingMatched} {
+		summary, err := c.Portfolio.GetPortfolioSummary(ctx, false, mode)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if summary.BenchmarkAvailableCount != 0 {
+			t.Errorf("%s: mixed currency benchmarks = %+v", mode, summary.BenchmarkReturns)
+		}
+	}
+}
