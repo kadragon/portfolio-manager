@@ -306,6 +306,9 @@ func TestOrderExecutionService_UnconfirmedOrderWhenAuditWriteFails(t *testing.T)
 	toss := &fakeTossOrderClient{err: models.ErrOrderOutcomeUnknown}
 	svc := NewOrderExecutionService(accounts, executions, nil, toss)
 	record, err := svc.PlaceOrder(t.Context(), "TOSS", "AAPL", "sell", 3, "", "USD", "")
+	if record.CreatedAt.IsZero() {
+		t.Fatal("unpersisted result lost the time needed to reconcile the order")
+	}
 	if err != nil || record.Status != "unconfirmed" || !strings.Contains(record.Message, "Toss order history before retrying") || !strings.Contains(record.Message, "db locked") {
 		t.Fatalf("expected reconciliation advice and audit warning, got %+v, %v", record, err)
 	}

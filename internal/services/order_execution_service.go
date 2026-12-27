@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kadragon/portfolio-manager/internal/ktime"
 	"github.com/kadragon/portfolio-manager/internal/models"
 	"github.com/kadragon/portfolio-manager/internal/numeric"
 	"github.com/kadragon/portfolio-manager/internal/uuidx"
@@ -196,6 +197,7 @@ func (s *OrderExecutionService) PlaceResolvedOrder(ctx context.Context, account 
 		defer cancel()
 	}
 	record.Status, record.Message, record.RawResponse = status, message, raw
+	record.CreatedAt = ktime.Now() // Keep the outcome time even if the audit write stalls or fails.
 	saved, cerr := s.executions.Create(ctx, record)
 	if cerr != nil {
 		// The order attempt itself (status/message) already happened and must not
