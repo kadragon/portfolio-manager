@@ -15,15 +15,15 @@ description: >-
 
 # Portfolio Data
 
-Thin conversational wrapper around `cmd/pm`'s CRUD and dashboard subcommands. Every call prints
-indented JSON to stdout and exits non-zero with a message on stderr on failure — parse that,
+Thin conversational wrapper around `cmd/pm`'s CRUD and dashboard subcommands. Output defaults to
+indented JSON on stdout (`holding list -brief` uses tabs). Failures exit non-zero with a message on stderr — parse that,
 don't invent fields. Run all commands from the repo root: `go run ./cmd/pm <resource> <verb> [flags]`.
 
 ## Resources and verbs
 
 ```
-account   list | get -id | add -name -cash | update -id [-name -cash -kis-account-no -kis-api-key-id -account-type -toss-account-seq] | delete -id | set-cash -id -cash
-group     list | get -id | add -name -target | update -id [-name -target] | delete -id
+account   list | get -id | add -name [-cash] | update -id [-name -cash -kis-account-no -kis-api-key-id -account-type -toss-account-seq] | delete -id | set-cash -id -cash
+group     list | get -id | add -name [-target] | update -id [-name -target] | delete -id
 stock     list [-group] | get -id | add -group -ticker | update -id [-ticker -exchange -name -asset-class -security-group] | move -id -group | delete -id
 deposit   list | get -id | add -amount -date [-note] | update -id [-amount -date -note] | delete -id
 holding   list [-account -ticker T -brief] | get -id | add -account -stock -qty | add-by-ticker -account -ticker -qty | bulk -account -updates | update -id -qty | delete -id
@@ -32,18 +32,18 @@ order-execution list [-limit N] [-ticker T] [-status STATUS]
 dashboard [-no-change-rates] [-sort {value,1d,1m,6m,1y}] [-asc] [-benchmark-mode {lump-sum,timing-matched}]
 ```
 
-`go run ./cmd/pm help` prints this same table if you need to double check a flag name.
+`go run ./cmd/pm help` lists the commands. Initial cash and group targets default to zero.
 
-## Before you can update/delete/move anything, you need its `-id`
+## Identifying rows for updates, deletes and moves
 
-Every `get`/`update`/`delete`/`move` verb takes a UUID `-id`, not a name. Run the matching
-`list` first, find the row, and take its `"ID"` field. Use `get -id` to re-check one target
+`price delete` takes `-ticker` and `-date`. For other `get`/`update`/`delete`/`move` commands,
+use a UUID `-id`. Run the matching `list` first and take the row's `"ID"` field. Use `get -id` to re-check one target
 without re-reading the full collection. Never guess or fabricate a UUID.
 
 ## Reference resolution — name vs UUID
 
-- `-account` (on `holding` and, indirectly, via account matching elsewhere) accepts an **exact
-  account name or a unique case-insensitive substring** — "ISA", "isa", "토스" all work as long
+- `-account` (on `holding` and, indirectly, via account matching elsewhere) accepts an **account UUID,
+  exact name or unique case-insensitive substring** — "ISA", "isa", "토스" all work as long
   as they match exactly one account. If the CLI errors "account name %q is ambiguous: matches
   ...", read the list back to the user and ask which one they meant — never guess.
 - `-group` (on `stock add`/`stock list`/`stock move`) accepts **either a group UUID or an exact
@@ -60,8 +60,8 @@ without re-reading the full collection. Never guess or fabricate a UUID.
 - Tickers are case-insensitive on input — `cmd/pm` upper-cases them itself.
 - `account-type` is one of `brokerage|irp|pension|isa`; anything else is rejected.
 - On `account update`, `-kis-account-no`/`-kis-api-key-id`/`-toss-account-seq` reset to null on
-  either an empty string or `/clear`. Clear each field explicitly; clearing one does not silently
-  clear another.
+  either an empty string or `/clear`. Clearing `-kis-account-no` also clears the key ID unless
+  `-kis-api-key-id` is explicitly supplied in the same command.
 - Account JSON never exposes the KIS API key slot value or credentials — there is no field
   derived from it at all (not even a presence flag), to avoid retripping a CodeQL
   clear-text-logging alert this repo has hit before.
@@ -76,8 +76,7 @@ without re-reading the full collection. Never guess or fabricate a UUID.
   - `deposit update -note`: **only the literal `/clear` clears** it — an empty or omitted
     `-note` leaves the existing note **untouched** (not cleared, and not an error). Passing
     `-note ""` on a deposit update is a silent no-op.
-- `update`/`account`/`group`/`stock` verbs only touch the flags you actually pass — every other
-  field on the row is preserved as-is. Don't re-pass unrelated fields "just in case".
+- `account update -cash` sets the KRW balance and resets USD cash to zero. Don't re-pass unrelated fields "just in case".
 - `holding bulk -updates "id1:qty1,id2:qty2"` takes a comma-separated list of `holdingID:qty`
   pairs, all against the same `-account`.
 - `holding add-by-ticker` looks the ticker up via `stock list`/`GetByTicker` under the hood; if
@@ -134,15 +133,13 @@ level of ceremony, but do restate what you're about to run if the request was am
   account name, invalid account-type) and fix that specific thing.
 - A delete of a missing ID/date returns an error. Never report deletion unless the command
   itself succeeds.
-- `dashboard` requires KIS-backed price data to compute the full summary; if it falls back to a
-  per-group holdings breakdown (no `TotalValue`/`ReturnRate` fields), prices may be missing or
-  stale — point the user at the portfolio-sync skill's `price-sync` rather than trying to
-  compute totals yourself from the holdings list.
+- `dashboard` reads cached prices. Missing or nonpositive prices contribute zero to the
+  summary. Check `pm price list -ticker T` and refresh stale prices via `price-sync`.
 - Don't read the default `-benchmark-mode lump-sum` diff as underperformance — see below.
 
 ## Reading the dashboard's benchmark block
 
-`BenchmarkMode` names the basis, and the two bases are not comparable:
+Both modes exclude deposits dated after today (KST). `BenchmarkMode` names the basis:
 
 - `lump-sum` (default): each benchmark's **price** change from the first deposit date to now, in
   the benchmark's own currency. `ReturnRate` meanwhile is money-weighted over every deposit
@@ -161,20 +158,15 @@ go run ./cmd/pm dashboard -benchmark-mode timing-matched -no-change-rates
 
 Use `timing-matched` for any "우리가 시장보다 잘했나?" question. Neither mode includes dividends.
 
-A `timing-matched` benchmark reports a `null` `ReturnRate` — never a partial one — whenever any
-deposit cannot be priced honestly, because dropping a deposit would shrink the invested base and
-flatter the benchmark. Four distinct causes, so read the DB before picking a remedy:
+A `timing-matched` benchmark reports a `null` `ReturnRate` in these cases:
 
-1. **No deposits at all** (`TotalInvested` 0) — nothing to replay; all three benchmarks null.
-   `price-backfill` will not change this.
-2. **No current price for the proxy** — `pm price list -ticker 360750 -limit 1` is empty. Run the
-   portfolio-sync skill's `price-sync` (it covers both benchmark sets).
-3. **A deposit predates the proxy's earliest cached close.**
-4. **A deposit falls in a hole in the cached history** — the nearest earlier close is more than
-   31 days before the deposit date, so it is rejected rather than used as a stand-in price. A quote
-   saved while that day's session was open does not count as a close, even though
-   `pm price list` shows a row for the date.
+1. Net deposits are zero or negative, including an empty deposit history.
+2. The proxy lacks a positive current KRW price. Check `pm price list -ticker 360750`
+   (substitute the affected ticker) and refresh via `price-sync`.
+3. For any nonzero deposit or withdrawal, the latest usable close on or before that date
+   is missing, in another currency or more than 31 days old. Past intraday quotes do not
+   count as closes.
 
-For 3 and 4, `price-backfill` that ticker over the deposit range. Price history is sparse
-checkpoints (1y/6m/1m/1d plus today), not a daily series, so multi-year holes are normal on a DB
-that has only ever run `price-sync`.
+`price-sync` checks past deposit dates for the timing-matched proxies, looking back up to
+14 days from each weekend-adjusted target. For gaps, use `price-backfill` over the affected
+range. A confirmed close with the wrong currency needs manual correction.

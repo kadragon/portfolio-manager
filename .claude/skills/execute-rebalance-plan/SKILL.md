@@ -39,16 +39,13 @@ this skill doesn't cover.
 This mode does not require a rebalance-plan document. Use it to buy or sell a US ticker by an
 exact dollar amount; Toss determines fractional share quantity at execution time.
 
-1. Resolve the US ticker, side, and USD amount. If the user says to use available USD, read live
-   buying power with `go run ./cmd/pm toss buying-power -account TOSS -currency USD`.
-2. State the environment before touching anything: `toss-order-manage` prints the resolved Toss
-   base URL to stderr on every invocation as a live-money warning. Unlike KIS, Toss has no
-   demo/live split to route between — there's one production URL, only overridable by
-   `TOSS_BASE_URL` in `.env` — so this banner is confirming "nothing overrode the default,"
-   not choosing between environments. Show it to the user once before any dry-run or live call;
-   if `TOSS_BASE_URL` is set to something other than the default, stop and confirm that's
-   intentional before proceeding (see kis-debug §13 if the value looks wrong).
-3. Confirm the US regular session is open with `pm toss market-calendar-us`; amount orders are
+1. Resolve the US ticker, side, and USD amount or intent to use available USD.
+2. Check `TOSS_BASE_URL` in the environment and `.env` before any broker query, including
+   preview reads. Toss defaults to `https://openapi.tossinvest.com` and has no demo mode.
+   Show the resolved URL and stop for confirmation if overridden. Verify the stderr banner
+   from `toss-order-manage` during preview (see kis-debug §13).
+3. If using available USD, read `go run ./cmd/pm toss buying-power -account TOSS -currency USD`.
+   Confirm the US regular session is open with `pm toss market-calendar-us`; amount orders are
    rejected outside regular hours. Do not represent this as a queued or conditional order.
 4. Preview without `-yes`:
    ```bash
@@ -88,8 +85,7 @@ This mode does not require a rebalance-plan document.
    because the default order type is `LIMIT` for these two types, `-first-order-price` /
    `-second-order-price` for each leg's limit price).
 2. State the environment before touching anything — same as USD amount-order mode step 2:
-   show the Toss base-URL banner once before any dry-run or live call, and stop if
-   `TOSS_BASE_URL` looks unexpectedly overridden.
+   check the resolved Toss base URL before preview and verify its banner during preview.
 3. Preview without `-yes`; omit the defaulted flags so the CLI itself supplies them.
 
    Single price-triggered buy:
@@ -130,10 +126,11 @@ explicit confirmation that the scope should widen.
   Never re-derive or eyeball trades from memory — read them from the written, verified document.
   If no `.data/rebalance-plan-YYYY-MM.md` exists for the run the user means, tell them to run
   the `rebalance-plan` skill first.
-- ISA needs `KisAccountNo` + (optionally) `KisAPIKeyID` set on that account in the app (계좌 관리
-  화면); TOSS needs `TossAccountSeq` set, plus `TOSS_CLIENT_ID`/`TOSS_CLIENT_SECRET` in `.env`.
-  If a later step errors "account not linked to KIS or Toss" or "KIS is not configured", that's
-  what's missing — tell the user to configure it in the app, don't try to work around it.
+- Check the account links first. ISA needs `KisAccountNo` and TOSS needs `TossAccountSeq`.
+  If both are set, Toss wins. Direct the user to `pm account update -id <UUID>` with
+  `-kis-account-no` (optional `-kis-api-key-id`) or `-toss-account-seq` for missing links.
+  For configuration errors, check `KIS_APP_KEY`/`KIS_APP_SECRET` or
+  `TOSS_CLIENT_ID`/`TOSS_CLIENT_SECRET` in the environment or `.env`.
 
 ## Workflow
 
@@ -154,16 +151,12 @@ time; never guess a quantity for it.
 
 ### 2. State the environment before touching anything
 
-`go run ./cmd/rebalance-order` prints the resolved `KIS_ENV` to stderr on every invocation,
-dry-run or not — run one call first (any TOSS/ISA order, without `-yes`) and show the user that
-banner verbatim before proceeding. Three cases:
+Preview each order without `-yes`. Show the resolved account name and UUID from stdout
+and the broker banner from stderr before proceeding. Stop if the broker is unexpected.
 
-- `real` — live trading, real money. This is the expected case for an actual execution run.
-- `demo`/`vps`/`paper` — no live order will be placed. Fine for a rehearsal, but if the user
-  meant to actually trade, stop and flag the mismatch before running anything with `-yes`.
-- anything else (typo, unset in an unexpected way) — KIS silently routes this to the **real**
-  production API (documented footgun, see AGENTS.md). Treat this exactly like the `real` case
-  for risk purposes, but tell the user their `KIS_ENV` value looks wrong.
+- `broker=Toss` means live trading regardless of `KIS_ENV`.
+- `broker=KIS` includes the resolved `KIS_ENV`. `real` (default) and `prod` mean live trading.
+  `demo`/`vps`/`paper` mean paper trading. Stop on a mismatch or an unrecognized value.
 
 ### 3. Sells first, fully — then buys
 
@@ -227,7 +220,7 @@ Toss buys wait on their own settlement/FX and `kis order-cash` doesn't apply.
    `-price` works for both KIS and Toss (Toss sends `orderType: LIMIT`). The dry-run preview prints
    `type=market` or `type=limit @ <price>` so you can confirm which was resolved.
 2. Show the user exactly what will be sent: account, ticker, side, quantity, order type
-   (market, or limit @ price), and the KIS_ENV banner. For a market order remind them there's no
+   (market, or limit @ price), and the broker banner. For a market order remind them there's no
    limit price or partial-fill control; for a limit order state the price and that only the
    marketable portion fills.
 3. Wait for an explicit yes for *this specific order* before doing anything else. A blanket
@@ -297,5 +290,5 @@ deposit is clutter, per that skill's own guidance). So:
 - Running against 연금저축 or any account outside TOSS/ISA scope.
 - Guessing a quantity for a "주문 시점 재계산" new-position line instead of skipping it.
 - Proceeding past a `"failed"` result without telling the user and asking how to continue.
-- Treating an unrecognized `KIS_ENV` value as harmless — it silently means real trading.
+- Treating an unrecognized `KIS_ENV` value as harmless — it selects the production URL.
 - Re-deriving trades from the user's description instead of reading the verified plan document.

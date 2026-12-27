@@ -33,7 +33,7 @@
 - 표준 `testing`, `*_test.go` (대상 패키지 옆)
 - 화이트박스(`package foo`) 또는 블랙박스(`package foo_test`) — 헬퍼 검증은 화이트박스
 - KIS live(통합) 테스트는 `KIS_LIVE=1` 환경변수 가드 — 미설정 시 `t.Skip` (예: `internal/kis/overseas_price_live_test.go`, GP-2)
-- 커버리지 85%+ 유지 (`make go-cover`; 생성 코드 제외)
+- 구문 커버리지 85% 이상 유지 (`make go-cover`, db/sqlc, cmd, container, models 제외)
 - 테이블 드리븐 테스트 선호
 
 ## 코드 생성
@@ -45,8 +45,8 @@
 
 - 서브커맨드: `pm <resource> <verb> [flags]` — 리소스별 파일(`account.go`, `group.go`, ...)에
   `func run<Resource>(ctx, c *container.Container, args []string) error` 하나씩
-- 매 verb는 자체 `flag.NewFlagSet` 사용, 파싱은 공용 `parseFlags` 헬퍼(`output.go`) 경유
-- 출력은 `printJSON`으로 들여쓴 JSON을 stdout에 — 사람이 읽는 포맷팅은 호출하는 스킬의 몫
+- 플래그가 있는 verb는 자체 `flag.NewFlagSet` 사용, 파싱은 공용 `parseFlags` 헬퍼(`output.go`) 경유
+- 기본 출력은 `printJSON`으로 들여쓴 JSON을 stdout에, `holding list -brief`는 탭으로 구분
 - `-id`로 행을 읽는 verb는 `helpers.go`의 `loadByID`/`loadByIDFlag`/`deleteByID`를 쓴다 — 잘못된 id·없는 행 에러를 한곳에서 처리
 - `update` verb는 `fs.Visit`으로 실제 전달된 플래그만 반영(부분 업데이트), 나머지 필드는 기존 값 유지
 - 저장소/서비스 호출 에러는 항상 `fmt.Errorf("<동작>: %w", err)`로 래핑 (wrapcheck 강제)
