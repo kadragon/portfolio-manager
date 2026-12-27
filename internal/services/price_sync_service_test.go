@@ -1536,3 +1536,40 @@ func TestPriceSyncUnreadablePrices(t *testing.T) {
 	wantOriginalPrice(t, sqlDB, "226490", day)
 	wantPrice(t, repo, "QQQ", today, 100)
 }
+
+func TestPriceSyncSharedTickerCountsEachGapOnce(t *testing.T) {
+	prices, stocks, groups, deposits := newSyncRepos(t)
+	ctx := t.Context()
+	for _, name := range []string{"first", "second"} {
+		g, err := groups.Create(ctx, name, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := stocks.Create(ctx, "SPY", g.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mustCreateDeposit(t, ctx, deposits, datex.New(2024, time.March, 12))
+	client := &trackingClient{quoteErrTickers: map[string]bool{"SPY": true}}
+	svc := services.NewPriceSyncService(client, prices, stocks, deposits)
+	result := mustSyncOnce(t, ctx, svc)
+	if result.UnpricedBenchmarkDates != 1 {
+		t.Errorf("one missing deposit close counted %d times", result.UnpricedBenchmarkDates)
+	}
+	client.priceCalls = nil
+	client.quoteErrTickers = nil
+	client.quotesByTicker = map[string]services.PriceQuote{"SPY": {Currency: "USD", Price: 500, Exchange: "AMEX"}}
+	mustSyncOnce(t, ctx, svc)
+	if !slices.Equal(client.priceCalls, []string{"SPY", "QQQ", "226490", "360750", "368590"}) {
+		t.Errorf("expected one quote per ticker, got %v", client.priceCalls)
+	}
+	all, err := stocks.ListAll(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, st := range all {
+		if st.Exchange == nil || *st.Exchange != "AMEX" {
+			t.Errorf("exchange not updated on %v", st)
+		}
+	}
+}
