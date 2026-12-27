@@ -72,6 +72,7 @@ func TestOrderPreview(t *testing.T) {
 			t.Run("TestPreviewLimitPrice", func(t *testing.T) {
 				preview(t, " 12.50 ", "type=limit @ 12.50", false)
 				preview(t, "1O0", "price must be a valid number", true)
+				preview(t, "   ", "price must be a valid number", true)
 				preview(t, "0", "price must be positive", true)
 				preview(t, "-1", "price must be positive", true)
 			})

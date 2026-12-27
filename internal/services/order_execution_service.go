@@ -127,8 +127,8 @@ func PrepareOrder(ticker, side string, quantity int, exchange, currency, price s
 	if record.Ticker == "" {
 		return PreparedOrder{}, fmt.Errorf("ticker must not be empty")
 	}
-	price = strings.TrimSpace(price)
 	if price != "" {
+		price = strings.TrimSpace(price)
 		value, err := numeric.FromString(price)
 		if err != nil {
 			return PreparedOrder{}, fmt.Errorf("price must be a valid number, got %q", price)
