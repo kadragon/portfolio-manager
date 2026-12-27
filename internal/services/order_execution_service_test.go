@@ -300,6 +300,17 @@ func TestOrderExecutionService_PlaceOrder_PersistFailureStillReportsOutcome(t *t
 	}
 }
 
+func TestOrderExecutionService_UnconfirmedOrderWhenAuditWriteFails(t *testing.T) {
+	accounts := &fakeAccountLister{accounts: []models.Account{tossAccount("TOSS", 42)}}
+	executions := &fakeExecutionRecorder{err: errors.New("db locked")}
+	toss := &fakeTossOrderClient{err: models.ErrOrderOutcomeUnknown}
+	svc := NewOrderExecutionService(accounts, executions, nil, toss)
+	record, err := svc.PlaceOrder(t.Context(), "TOSS", "AAPL", "sell", 3, "", "USD", "")
+	if err != nil || record.Status != "unconfirmed" || !strings.Contains(record.Message, "Toss order history before retrying") || !strings.Contains(record.Message, "db locked") {
+		t.Fatalf("expected reconciliation advice and audit warning, got %+v, %v", record, err)
+	}
+}
+
 func TestOrderExecutionService_PlaceOrder_LimitPriceReachesKIS(t *testing.T) {
 	acct := kisAccount("ISA", nil)
 	accounts := &fakeAccountLister{accounts: []models.Account{acct}}

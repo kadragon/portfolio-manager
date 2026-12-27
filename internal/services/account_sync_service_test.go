@@ -776,6 +776,10 @@ func TestSyncAccountRollsBackHoldingsOnCashFailure(t *testing.T) {
 	if _, err := c.DB.ExecContext(ctx, "DROP TRIGGER reject_cash"); err != nil {
 		t.Fatal(err)
 	}
+	// A second lot of the sold stock must also disappear on reconciliation.
+	if _, err := c.Holdings.Create(ctx, account.ID, stock.ID, numeric.FromInt(2)); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := svc.SyncAccount(ctx, account, "", "", false); err != nil {
 		t.Fatal(err)
 	}
