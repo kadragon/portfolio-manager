@@ -175,6 +175,23 @@ class VerifyPlanTest(unittest.TestCase):
         self.assertIn("[account:ISA]", out)
         self.assertIn("negative", out)
 
+    def test_exit_band_does_not_allow_a_negative_position(self):
+        code, out, _ = run({
+            "accounts": [
+                {"name": "ISA", "pre_value_krw": 100000, "cash_krw": 0,
+                 "buys_krw": 12000, "sells_krw": 12000},
+            ],
+            "groups": [
+                {"name": "A", "pre_value_krw": 10000, "trade_krw": -12000,
+                 "effective_target_pct": 0, "band_pct": 5},
+                {"name": "B", "pre_value_krw": 90000, "trade_krw": 12000,
+                 "effective_target_pct": 100, "band_pct": 5},
+            ],
+        })
+        self.assertEqual(code, 1)
+        self.assertIn("[group:A]", out)
+        self.assertIn("negative", out)
+
     def test_missing_arrays_exits_nonzero(self):
         code, _, _ = run({"accounts": [], "groups": []})
         self.assertNotEqual(code, 0)

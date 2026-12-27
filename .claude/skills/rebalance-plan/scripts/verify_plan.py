@@ -95,9 +95,11 @@ def main() -> None:
     trades = [D(g["trade_krw"]) for g in groups]
     trade_total = sum(trades)
     post_total = pre_total + trade_total + post_cash_total
-    if post_total > 0:
-        for g in groups:
-            post_value = D(g["pre_value_krw"]) + D(g["trade_krw"])
+    for g, trade in zip(groups, trades):
+        post_value = D(g["pre_value_krw"]) + trade
+        if post_value < 0:
+            failures.append(f"[group:{g['name']}] negative post-trade value {post_value}")
+        elif post_total > 0:
             post_pct = post_value / post_total * D(100)
             target = D(g["effective_target_pct"])
             band = D(g["band_pct"])
