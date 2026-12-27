@@ -130,11 +130,8 @@ func (r *AccountRepository) Update(ctx context.Context, a models.Account) (model
 	return toAccount(row), nil
 }
 
-// DeleteWithHoldings removes holdings then the account (two sequential statements, parity with Python).
+// DeleteWithHoldings relies on ON DELETE CASCADE so both deletions succeed or fail together.
 func (r *AccountRepository) DeleteWithHoldings(ctx context.Context, id uuidx.UUID) error {
-	if err := r.q.DeleteHoldingsByAccount(ctx, id); err != nil {
-		return err
-	}
 	return r.q.DeleteAccount(ctx, id)
 }
 

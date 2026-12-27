@@ -239,3 +239,33 @@ func TestAccountUpdateNameCashPreservesKIS(t *testing.T) {
 		t.Fatalf("Toss account seq changed: %v", updated.TossAccountSeq)
 	}
 }
+
+func TestDeleteAccountWithHoldingsIsAtomic(t *testing.T) {
+	ctx := t.Context()
+	conn, q, err := db.OpenMemory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	accounts, holdings := repositories.NewAccountRepository(q), repositories.NewHoldingRepository(q)
+	id, _, holdingID := seedHolding(t, accounts, repositories.NewStockRepository(q), repositories.NewGroupRepository(q), holdings)
+	if _, err := conn.ExecContext(ctx, `CREATE TRIGGER reject_delete BEFORE DELETE ON accounts
+		BEGIN SELECT RAISE(ABORT, 'account delete failed'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := accounts.DeleteWithHoldings(ctx, id); err == nil {
+		t.Fatal("expected account deletion to fail")
+	}
+	if h, err := holdings.GetByID(ctx, holdingID); err != nil || h == nil {
+		t.Fatalf("failed account deletion lost holding: %v, %v", h, err)
+	}
+	if _, err := conn.ExecContext(ctx, "DROP TRIGGER reject_delete"); err != nil {
+		t.Fatal(err)
+	}
+	if err := accounts.DeleteWithHoldings(ctx, id); err != nil {
+		t.Fatal(err)
+	}
+	if h, err := holdings.GetByID(ctx, holdingID); err != nil || h != nil {
+		t.Fatalf("holding after successful deletion: %v, %v", h, err)
+	}
+}
