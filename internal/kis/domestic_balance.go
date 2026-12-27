@@ -28,6 +28,7 @@ func (c *DomesticBalanceClient) FetchAccountSnapshot(cano, acntPrdtCd string) (m
 	seen := map[cursor]bool{page: true}
 	var headers map[string]string
 	cashBalance := numeric.Zero
+	hasCash := false
 	holdingQty := map[string]decimal.Decimal{} // ticker → aggregated qty
 	holdingName := map[string]string{}         // ticker → first seen name
 
@@ -87,9 +88,12 @@ func (c *DomesticBalanceClient) FetchAccountSnapshot(cano, acntPrdtCd string) (m
 		}
 
 		if len(output2) > 0 {
-			cashBalance, err = parseCashBalance(output2[0])
+			cash, reported, err := parseCashBalance(output2[0])
 			if err != nil {
 				return models.KisAccountSnapshot{}, err
+			}
+			if reported {
+				cashBalance, hasCash = cash, true
 			}
 		}
 
@@ -124,10 +128,11 @@ func (c *DomesticBalanceClient) FetchAccountSnapshot(cano, acntPrdtCd string) (m
 
 	usdCash := numeric.Zero
 	return models.KisAccountSnapshot{
-		CashBalance:    cashBalance,
-		CashBalanceKRW: &cashBalance,
-		CashBalanceUSD: &usdCash,
-		Holdings:       holdings,
+		CashBalance:         cashBalance,
+		PreserveCashBalance: !hasCash,
+		CashBalanceKRW:      &cashBalance,
+		CashBalanceUSD:      &usdCash,
+		Holdings:            holdings,
 	}, nil
 }
 
@@ -139,7 +144,8 @@ func balanceTrIDForEnv(env string) (string, error) {
 // dnca_tot_amt → ord_psbl_cash → tot_dnca_amt.
 // "0" terminates the chain and returns 0 (real zero balance).
 // Nil or empty string skips the key and falls through to the next candidate.
-func parseCashBalance(row map[string]any) (numeric.Decimal, error) {
+// The boolean distinguishes an explicit zero from an unreported balance.
+func parseCashBalance(row map[string]any) (numeric.Decimal, bool, error) {
 	for _, key := range []string{"prvs_rcdl_excc_amt", "dnca_tot_amt", "ord_psbl_cash", "tot_dnca_amt"} {
 		s := strings.TrimSpace(strVal(row, key))
 		if s == "" {
@@ -147,11 +153,11 @@ func parseCashBalance(row map[string]any) (numeric.Decimal, error) {
 		}
 		balance, err := numeric.FromString(s)
 		if err != nil {
-			return numeric.Zero, fmt.Errorf("KIS balance: invalid %s", key)
+			return numeric.Zero, false, fmt.Errorf("KIS balance: invalid %s", key)
 		}
-		return balance, nil
+		return balance, true, nil
 	}
-	return numeric.Zero, nil
+	return numeric.Zero, false, nil
 }
 
 func parseDecimal(s string) decimal.Decimal {
