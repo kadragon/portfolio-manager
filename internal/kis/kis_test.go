@@ -2033,3 +2033,26 @@ func TestBalancePreservesCashUnlessReported(t *testing.T) {
 		})
 	}
 }
+
+func TestOverseasQuotePrefersUsablePriceOverName(t *testing.T) {
+	for _, tc := range []struct{ preferred, listed, want string }{
+		{"NASD", "NYS", "NYSE"},
+		{"", "NAS", "NASD"},
+	} {
+		t.Run(tc.listed, func(t *testing.T) {
+			client, baseURL := makeClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("EXCD") == tc.listed {
+					fmt.Fprint(w, `{"output":{"last":"42.50"}}`)
+					return
+				}
+				fmt.Fprint(w, `{"output":{"name":"Example","last":"0"}}`)
+			}))
+			session := testSession(client, baseURL, "real", makeManager(t, "tok"))
+			upc := UnifiedPriceClient{Overseas: &OverseasPriceClient{Session: session}}
+			q, err := upc.GetPrice("ABC", tc.preferred)
+			if err != nil || q.Price != 42.5 || q.Exchange != tc.want {
+				t.Fatalf("got %+v, err %v, want 42.5 on %s", q, err, tc.want)
+			}
+		})
+	}
+}
