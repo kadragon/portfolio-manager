@@ -51,10 +51,18 @@ func (c *DomesticBalanceClient) FetchAccountSnapshot(cano, acntPrdtCd string) (m
 		}
 
 		output1 := toSliceOfMaps(resp.data["output1"])
+		// Reconciliation treats every missing position as sold. Never accept
+		// a missing page or let toSliceOfMaps silently drop malformed rows.
+		if rows, ok := resp.data["output1"].([]any); output1 == nil || (ok && len(rows) != len(output1)) {
+			return models.KisAccountSnapshot{}, fmt.Errorf("KIS balance: missing or invalid output1")
+		}
 		output2 := toSliceOfMaps(resp.data["output2"])
 
 		for _, item := range output1 {
 			ticker := strings.TrimSpace(strVal(item, "pdno"))
+			if ticker == "" && strings.TrimSpace(strVal(item, "hldg_qty")) == "" {
+				return models.KisAccountSnapshot{}, fmt.Errorf("KIS balance: empty position in output1")
+			}
 			if ticker == "" {
 				continue
 			}

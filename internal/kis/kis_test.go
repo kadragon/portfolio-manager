@@ -1980,3 +1980,28 @@ func TestOverseasPriceClientFetchHistoricalCloseReturnsErrorOnRtCdNonZero(t *tes
 		t.Fatal("expected error for rt_cd=1, got nil")
 	}
 }
+
+func TestBalanceRejectsIncompleteHoldingsPage(t *testing.T) {
+	for _, last := range []string{
+		`{"rt_cd":"0"}`,
+		`{"output1":null}`,
+		`{"output1":[{"pdno":"000660","hldg_qty":"5"},null]}`,
+		`{"output1":[{}]}`,
+	} {
+		t.Run(last, func(t *testing.T) {
+			client, baseURL := makeClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("tr_cont") == "N" {
+					fmt.Fprint(w, last)
+					return
+				}
+				w.Header().Set("tr_cont", "F")
+				fmt.Fprint(w, `{"output1":[{"pdno":"005930","hldg_qty":"1"}],"ctx_area_nk100":"next","output2":[{"dnca_tot_amt":"100"}]}`)
+			}))
+			bc := &DomesticBalanceClient{Session: testSession(client, baseURL, "real", makeManager(t, "tok"))}
+			snap, err := bc.FetchAccountSnapshot("12345678", "01")
+			if err == nil || len(snap.Holdings) != 0 {
+				t.Fatalf("got partial holdings %+v, error %v", snap.Holdings, err)
+			}
+		})
+	}
+}

@@ -264,14 +264,14 @@ func TestBalancePaginationKeepsContinuationAcrossTokenRefresh(t *testing.T) {
 		switch len(trConts) {
 		case 1:
 			w.Header().Set("tr_cont", "M")
-			fmt.Fprint(w, `{"rt_cd":"0","ctx_area_fk100":"fk","ctx_area_nk100":"nk"}`)
+			fmt.Fprint(w, `{"rt_cd":"0","output1":[],"ctx_area_fk100":"fk","ctx_area_nk100":"nk"}`)
 			return
 		case 2:
 			w.WriteHeader(http.StatusInternalServerError)
 			fmt.Fprint(w, `{"msg_cd":"EGW00123"}`)
 			return
 		}
-		fmt.Fprint(w, `{"rt_cd":"0"}`)
+		fmt.Fprint(w, `{"rt_cd":"0","output1":[]}`)
 	}))
 	bc := &DomesticBalanceClient{Session: testSession(client, baseURL, "real", makeManager(t, "tok"))}
 	if _, err := bc.FetchAccountSnapshot("12345678", "01"); err != nil {
