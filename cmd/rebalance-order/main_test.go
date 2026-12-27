@@ -14,7 +14,7 @@ import (
 func TestOrderPreview(t *testing.T) {
 	if os.Getenv("PREVIEW_CHILD") == "1" {
 		flag.CommandLine = flag.NewFlagSet("preview", flag.ExitOnError)
-		os.Args = []string{"preview", "-account", "Savings", "-ticker", " aapl ", "-side", "buy", "-qty", "010", "-price", os.Getenv("PREVIEW_PRICE")}
+		os.Args = []string{"preview", "-account", "Savings", "-ticker", " aapl ", "-side", " BUY ", "-qty", "010", "-price", os.Getenv("PREVIEW_PRICE")}
 		main()
 		return
 	}

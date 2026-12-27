@@ -37,7 +37,7 @@ func main() {
 	}
 
 	qty, qtyErr := strconv.Atoi(*qtyText)
-	_, usageErr := services.ValidateOrderSideAndQuantity(*side, qty)
+	normalizedSide, usageErr := services.ValidateOrderSideAndQuantity(*side, qty)
 	if *account == "" || *ticker == "" || qtyErr != nil || usageErr != nil {
 		fmt.Fprintln(os.Stderr, "usage: rebalance-order -account NAME_OR_UUID -ticker TICKER -side buy|sell -qty N [-exchange NASD] [-currency KRW] [-yes]")
 		os.Exit(2)
@@ -90,7 +90,7 @@ func main() {
 	}
 	if !*yes {
 		fmt.Printf("[DRY RUN] account=%q id=%s ticker=%s side=%s qty=%d exchange=%s currency=%s type=%s\n(rerun with -yes to actually place this order)\n",
-			target.Name, target.ID, order.Ticker(), *side, qty, *exchange, *currency, order.PreviewType())
+			target.Name, target.ID, order.Ticker(), normalizedSide, qty, *exchange, *currency, order.PreviewType())
 		return
 	}
 
