@@ -465,3 +465,25 @@ func TestConditionalPreviewRejectsInvalidSingleLeg(t *testing.T) {
 		}
 	}
 }
+
+func TestRejectInvalidOrderNumbers(t *testing.T) {
+	for _, bad := range []string{"0", "-1", "oops"} {
+		if _, err := buildModifyRequest("LIMIT", "1", bad, false); err == nil {
+			t.Errorf("modify accepted price %q", bad)
+		}
+		if _, err := buildModifyRequest("MARKET", bad, "", false); err == nil {
+			t.Errorf("modify accepted quantity %q", bad)
+		}
+		for _, action := range []string{"create-conditional", "modify-conditional"} {
+			for i := range 5 {
+				values := []string{"1", "100", "99", "90", "89"}
+				values[i] = bad
+				first := toss.ConditionRequest{OrderSide: "SELL", TriggerPrice: values[1], OrderPrice: values[2]}
+				second := buildSecondLeg("SELL", values[3], values[4])
+				if err := validateAction(action, "", "id", "LIMIT", values[0], "ABC", "OCO", "2030-01-01", first, second); err == nil {
+					t.Errorf("%s accepted invalid quantity or prices %q", action, values)
+				}
+			}
+		}
+	}
+}

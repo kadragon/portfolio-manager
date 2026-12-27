@@ -181,6 +181,16 @@ func buildModifyRequest(orderType, quantity, price string, confirmHighValueOrder
 	if err := req.Validate(); err != nil {
 		return toss.OrderModifyRequest{}, fmt.Errorf("check -order-type and -price: %w", err)
 	}
+	if req.Quantity != "" {
+		if err := validatePositiveDecimal("-quantity", req.Quantity); err != nil {
+			return toss.OrderModifyRequest{}, err
+		}
+	}
+	if req.Price != "" {
+		if err := validatePositiveDecimal("-price", req.Price); err != nil {
+			return toss.OrderModifyRequest{}, err
+		}
+	}
 	return req, nil
 }
 
@@ -219,17 +229,24 @@ func buildMarketOrderRequest(action string, flags toss.OrderCreateRequest) (toss
 	if len(value) > 30 {
 		return toss.OrderCreateRequest{}, fmt.Errorf("%s must be at most 30 characters", name)
 	}
+	if err := validatePositiveDecimal(name, value); err != nil {
+		return toss.OrderCreateRequest{}, err
+	}
+	return req, nil
+}
+
+func validatePositiveDecimal(name, value string) error {
 	if !decimalAmountPattern.MatchString(value) {
-		return toss.OrderCreateRequest{}, fmt.Errorf("%s must be a positive decimal, got %q", name, value)
+		return fmt.Errorf("%s must be a positive decimal, got %q", name, value)
 	}
 	amount, err := numeric.FromString(value)
 	if err != nil {
-		return toss.OrderCreateRequest{}, fmt.Errorf("parse %s: %w", name, err)
+		return fmt.Errorf("parse %s: %w", name, err)
 	}
 	if !amount.IsPositive() {
-		return toss.OrderCreateRequest{}, fmt.Errorf("%s must be greater than zero", name)
+		return fmt.Errorf("%s must be greater than zero", name)
 	}
-	return req, nil
+	return nil
 }
 
 // Both preview and submission must pass the same broker checks.
@@ -380,10 +397,29 @@ func validateAction(
 		if err := toss.ValidateConditionalOrderLegs(normType, strings.ToUpper(strings.TrimSpace(orderType)), first, second); err != nil {
 			return fmt.Errorf("%s: %w", action, err)
 		}
+		if err := validatePositiveDecimal("-quantity", strings.TrimSpace(quantity)); err != nil {
+			return err
+		}
+		if err := validateLegPrices("first", first); err != nil {
+			return err
+		}
+		if second != nil {
+			return validateLegPrices("second", *second)
+		}
 	case "cancel-conditional":
 		if strings.TrimSpace(conditionalOrderID) == "" {
 			return fmt.Errorf("-conditional-order-id is required for -action cancel-conditional")
 		}
+	}
+	return nil
+}
+
+func validateLegPrices(leg string, condition toss.ConditionRequest) error {
+	if err := validatePositiveDecimal("-"+leg+"-trigger-price", condition.TriggerPrice); err != nil {
+		return err
+	}
+	if condition.OrderPrice != "" {
+		return validatePositiveDecimal("-"+leg+"-order-price", condition.OrderPrice)
 	}
 	return nil
 }
