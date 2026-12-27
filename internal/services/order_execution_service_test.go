@@ -140,6 +140,17 @@ func TestOrderExecutionService_PlaceOrder_NormalizesTickerCase(t *testing.T) {
 	}
 }
 
+func TestOrderExecutionService_PlaceOrder_BlankTicker(t *testing.T) {
+	accounts := &fakeAccountLister{accounts: []models.Account{tossAccount("TOSS", 42)}}
+	executions := &fakeExecutionRecorder{}
+	toss := &fakeTossOrderClient{}
+	svc := NewOrderExecutionService(accounts, executions, nil, toss)
+	_, err := svc.PlaceOrder(t.Context(), "TOSS", "   ", "sell", 3, "", "USD", "")
+	if err == nil || toss.calledSeq != "" || len(executions.calls) != 0 {
+		t.Fatalf("blank ticker: err=%v, broker account=%q, executions=%v", err, toss.calledSeq, executions.calls)
+	}
+}
+
 func TestOrderExecutionService_PlaceOrder_UnknownAccount(t *testing.T) {
 	accounts := &fakeAccountLister{accounts: []models.Account{kisAccount("ISA", nil)}}
 	svc := NewOrderExecutionService(accounts, &fakeExecutionRecorder{}, nil, nil)

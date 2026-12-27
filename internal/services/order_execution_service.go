@@ -124,6 +124,9 @@ func PrepareOrder(ticker, side string, quantity int, exchange, currency, price s
 		Ticker: strings.ToUpper(strings.TrimSpace(ticker)), Side: side, Quantity: quantity,
 		Currency: currency, Exchange: exchange, OrderType: "market",
 	}
+	if record.Ticker == "" {
+		return PreparedOrder{}, fmt.Errorf("ticker must not be empty")
+	}
 	price = strings.TrimSpace(price)
 	if price != "" {
 		value, err := numeric.FromString(price)
