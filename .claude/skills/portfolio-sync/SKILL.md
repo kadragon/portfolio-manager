@@ -34,7 +34,10 @@ go run ./cmd/pm sync -account "<name or unique substring>"
   `CashBalance`, raw `CashBalanceKRW` / `CashBalanceUSD`, optional `USDKRWRate`,
   `OldCashBalance`, `HoldingCount`, `CreatedStockCount`, and a `HoldingChanges` list — summarize
   the deltas for the user (what changed, not just "synced"). A `null` currency component means
-  a legacy balance that has not yet been split by a broker sync; zero means a confirmed zero.
+  a legacy balance that has not yet been split by a broker sync. Check `CashBalanceUpdated`
+  before reporting cash. When true, even zero is confirmed by the broker. When false, holdings
+  synced but cash was not reported. Label the balance as previously stored and do not use it
+  to size new orders. An older CLI without this flag cannot confirm freshness.
 - **Empty-snapshot guard**: if the broker returns zero holdings while the account has existing
   ones on file, the sync stops with an error asking for confirmation, to avoid silently wiping
   real positions on a transient API hiccup. Ask the user: "정말 전량 매도해서 비어 있는 게 맞나요?"

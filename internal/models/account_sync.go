@@ -32,13 +32,14 @@ type HoldingSyncDetail struct {
 
 // KisAccountSyncResult is the result summary of a KIS account sync.
 type KisAccountSyncResult struct {
-	AccountID         uuidx.UUID
-	CashBalance       numeric.Decimal
-	OldCashBalance    numeric.Decimal
-	CashBalanceKRW    *numeric.Decimal
-	CashBalanceUSD    *numeric.Decimal
-	USDKRWRate        *numeric.Decimal
-	HoldingCount      int
-	CreatedStockCount int
-	HoldingChanges    []HoldingSyncDetail
+	AccountID          uuidx.UUID
+	CashBalance        numeric.Decimal
+	OldCashBalance     numeric.Decimal
+	CashBalanceUpdated bool // False when the broker omitted cash and the stored balance was retained.
+	CashBalanceKRW     *numeric.Decimal
+	CashBalanceUSD     *numeric.Decimal
+	USDKRWRate         *numeric.Decimal
+	HoldingCount       int
+	CreatedStockCount  int
+	HoldingChanges     []HoldingSyncDetail
 }

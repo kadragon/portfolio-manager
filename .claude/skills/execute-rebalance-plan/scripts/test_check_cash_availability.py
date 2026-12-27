@@ -61,6 +61,17 @@ class CheckCashAvailabilityTest(unittest.TestCase):
         self.assertIn("[account:ISA]", out)
         self.assertIn("negative", out)
 
+    def test_preserved_cash_cannot_fund_a_buy(self):
+        account = {"name": "ISA", "existing_cash_krw": 100,
+                   "cash_balance_updated": False, "sell_proceeds_krw": 0,
+                   "planned_buys_krw": 90}
+        code, out, _ = run({"accounts": [account]})
+        self.assertEqual(code, 1)
+        self.assertIn("[account:ISA]", out)
+        self.assertIn("not confirmed", out)
+        account["cash_balance_updated"] = True
+        self.assertEqual(run({"accounts": [account]})[0], 0)
+
     def test_missing_accounts_array_exits_nonzero(self):
         code, _, _ = run({})
         self.assertNotEqual(code, 0)

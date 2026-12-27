@@ -181,18 +181,19 @@ the broker *accepted* the order, not that proceeds settled at a known price — 
 no fill price or amount, so don't derive `sell_proceeds_krw` by multiplying the plan's estimated
 price by quantity for successful lines. Instead, for each account that had a sell in Phase A, run
 `go run ./cmd/pm sync -account "<name>"` (portfolio-sync skill) to pull the broker's actual
-post-sell cash balance, and use that synced value as the account's `existing_cash_krw` input
-below with `sell_proceeds_krw: 0` (the sync already folds proceeds into cash — don't add them a
-second time). An account with no sells this run doesn't need a re-sync; use its existing cash
-as-is.
+post-sell cash balance. For each such account, copy `CashBalanceUpdated` to
+`cash_balance_updated` (use false if the field is missing), `CashBalance` to
+`existing_cash_krw`, and set `sell_proceeds_krw: 0` to avoid counting proceeds twice.
+If cash was not confirmed, hold that account's buys until a fresh broker balance is available.
+An account with no sells this run can use its existing cash and omit `cash_balance_updated`.
 Sum the buy lines still to execute per account, then run:
 
 ```bash
 python3 .claude/skills/execute-rebalance-plan/scripts/check_cash_availability.py --file <accounts.json>
 ```
 
-`PASS` — every account's buys proceed as written. `FAIL` names the account and the shortfall
-amount; tell the user which buys in that account are at risk of exceeding available cash, and ask
+`PASS` — every account's buys proceed as written. `FAIL` identifies unconfirmed cash or a
+shortfall. For a shortfall, tell the user which buys in that account are at risk of exceeding available cash, and ask
 whether to reduce/drop specific buy lines or proceed anyway (brokerage buying power may already
 cover it) — never silently shrink or silently execute an oversized buy based on the script's
 verdict alone. An account with no sells this run isn't affected by another account's outcome —

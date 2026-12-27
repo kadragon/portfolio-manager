@@ -372,15 +372,16 @@ func (s *KisAccountSyncService) SyncAccount(
 	}
 
 	result := models.KisAccountSyncResult{
-		AccountID:         account.ID,
-		CashBalance:       cashBalance,
-		OldCashBalance:    oldCash,
-		CashBalanceKRW:    cashBalanceKRW,
-		CashBalanceUSD:    cashBalanceUSD,
-		USDKRWRate:        snapshot.USDKRWRate,
-		HoldingCount:      len(targetQty),
-		CreatedStockCount: createdStockCount,
-		HoldingChanges:    holdingChanges,
+		AccountID:          account.ID,
+		CashBalance:        cashBalance,
+		OldCashBalance:     oldCash,
+		CashBalanceUpdated: !snapshot.PreserveCashBalance,
+		CashBalanceKRW:     cashBalanceKRW,
+		CashBalanceUSD:     cashBalanceUSD,
+		USDKRWRate:         snapshot.USDKRWRate,
+		HoldingCount:       len(targetQty),
+		CreatedStockCount:  createdStockCount,
+		HoldingChanges:     holdingChanges,
 	}
 
 	if tx != nil {
@@ -404,7 +405,7 @@ func (s *KisAccountSyncService) SyncAccount(
 		"event":                "sync_success",
 		"old_cash_balance":     oldCash.String(),
 		"cash_balance":         cashBalance.String(),
-		"cash_balance_updated": !snapshot.PreserveCashBalance,
+		"cash_balance_updated": result.CashBalanceUpdated,
 		"holding_count":        len(targetQty),
 		"created_stock_count":  createdStockCount,
 		"allow_empty_snapshot": allowEmptySnapshot,
