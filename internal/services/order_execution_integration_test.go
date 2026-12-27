@@ -93,6 +93,8 @@ func TestOrderExecutionBrokerReplies(t *testing.T) {
 		{"domestic", "KIS", "069500", 200, "{", "unconfirmed"},
 		{"overseas", "KIS", "AAPL", 200, "{", "unconfirmed"},
 		{"blank code", "KIS", "069500", 200, `{"rt_cd":" "}`, "unconfirmed"},
+		{"padded success code", "KIS", "069500", 200, `{"rt_cd":" 0 "}`, "unconfirmed"},
+		{"non-numeric code", "KIS", "069500", 200, `{"rt_cd":"OK"}`, "unconfirmed"},
 		{"business error", "KIS", "069500", 200, `{"rt_cd":"1"}`, "failed"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

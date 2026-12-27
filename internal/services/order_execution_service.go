@@ -246,7 +246,8 @@ func classifyOrderResult(broker models.Broker, raw map[string]any, err error) (s
 		return "success", ""
 	}
 	rtCode, ok := raw["rt_cd"].(string)
-	if !ok || strings.TrimSpace(rtCode) == "" {
+	// Only an exact result code can establish acceptance or rejection.
+	if !ok || len(rtCode) != 1 || rtCode[0] < '0' || rtCode[0] > '9' {
 		return "unconfirmed", "KIS order response has no readable rt_cd; check KIS order history before retrying"
 	}
 	if rtCode != "0" {
