@@ -60,7 +60,9 @@ def main() -> None:
         proceeds = D(a["sell_proceeds_krw"])
         buys = D(a["planned_buys_krw"])
         available = cash + proceeds
-        if buys > available:
+        if buys < 0 or proceeds < 0:
+            failures.append(f"[account:{a['name']}] buys and proceeds must be nonnegative")
+        elif buys > available:
             shortfall = buys - available
             failures.append(
                 f"[account:{a['name']}] planned buys {buys} exceed available "

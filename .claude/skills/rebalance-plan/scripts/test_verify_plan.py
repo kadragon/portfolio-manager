@@ -158,6 +158,23 @@ class VerifyPlanTest(unittest.TestCase):
         plan["accounts"][0].update(buys_krw=12000, sells_krw=12000)
         self.assertEqual(run(plan)[0], 0)
 
+    def test_signed_account_trades_cannot_cancel_valid_trades(self):
+        code, out, _ = run({
+            "accounts": [
+                {"name": "ISA", "pre_value_krw": 10000, "cash_krw": 0,
+                 "buys_krw": -5000, "sells_krw": -5000},
+                {"name": "TOSS", "pre_value_krw": 10000, "cash_krw": 0,
+                 "buys_krw": 5000, "sells_krw": 5000},
+            ],
+            "groups": [
+                {"name": "A", "pre_value_krw": 20000, "trade_krw": 0,
+                 "effective_target_pct": 100, "band_pct": 1},
+            ],
+        })
+        self.assertEqual(code, 1)
+        self.assertIn("[account:ISA]", out)
+        self.assertIn("negative", out)
+
     def test_missing_arrays_exits_nonzero(self):
         code, _, _ = run({"accounts": [], "groups": []})
         self.assertNotEqual(code, 0)

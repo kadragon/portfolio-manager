@@ -67,7 +67,9 @@ def main() -> None:
         pre_value = D(a["pre_value_krw"])
         available = sells + cash
         remainder = available - buys
-        if buys > available:
+        if buys < 0 or sells < 0:
+            failures.append(f"[account:{a['name']}] buys and sells must be nonnegative")
+        elif buys > available:
             failures.append(
                 f"[account:{a['name']}] buys {buys} exceed sells+cash {available}"
             )
