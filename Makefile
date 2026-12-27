@@ -1,5 +1,6 @@
 .PHONY: go-tools go-gen go-build go-vet go-test go-cover go-lint go-check
 
+
 GOBIN := $(shell go env GOPATH)/bin
 
 # --- Go ---------------------------------------------------------------------
