@@ -48,6 +48,9 @@ Persistent 500 / "Server disconnected without sending a response":
 - **Most likely rate-limit lockout** from repeated token issuance (1/min). Stop retrying, wait 60s, try once.
 - `TokenManager.GetToken` requests a new token if the cache is missing, unreadable or within a minute of expiry.
 - Check that `KIS_APP_KEY` and `KIS_APP_SECRET` are set for the selected environment.
+- If authentication still fails after a key or environment change, remove only the affected
+  `.data/kis_token_{n}.json` once. Allow a minute since the last issuance, then make one
+  read-only request to obtain a fresh token. Never replay an order to test authentication.
 
 ### 2. Wrong environment — silently hitting production
 
