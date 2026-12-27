@@ -1992,6 +1992,10 @@ func TestBalanceRejectsIncompleteHoldingsPage(t *testing.T) {
 		`{"output1":null}`,
 		`{"output1":[{"pdno":"000660","hldg_qty":"5"},null]}`,
 		`{"output1":[{}]}`,
+		`{"output1":[{"pdno":"000660","hldg_qty":"5"},{}]}`,
+		`{"output1":[{"pdno":"000660","hldg_qty":"5"},{"hldg_qty":"3"}]}`,
+		`{"output1":[{"pdno":"  ","hldg_qty":"3"}]}`,
+		`{"output1":[{"pdno":5930,"hldg_qty":"3"}]}`,
 	} {
 		t.Run(last, func(t *testing.T) {
 			client, baseURL := makeClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
