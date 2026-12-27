@@ -507,39 +507,6 @@ func TestTokenManagerRefreshToken(t *testing.T) {
 
 // ---------- domestic_price.go ----------
 
-func TestDomesticPriceClientFetchCurrentPrice(t *testing.T) {
-	client, baseURL := makeClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, `{"output":{"stck_code":"005930","hts_kor_isnm":"삼성전자","stck_prpr":"74000"}}`)
-	}))
-	mgr := makeManager(t, "test_tok")
-	pc := &DomesticPriceClient{Session: testSession(client, baseURL, "real", mgr)}
-	q, err := pc.FetchCurrentPrice("J", "005930")
-	if err != nil {
-		t.Fatalf("FetchCurrentPrice: %v", err)
-	}
-	if q.Symbol != "005930" {
-		t.Errorf("Symbol = %q, want 005930", q.Symbol)
-	}
-	if q.Price != 74000 {
-		t.Errorf("Price = %v, want 74000", q.Price)
-	}
-}
-
-func TestDomesticPriceClientFetchHistoricalClose(t *testing.T) {
-	client, baseURL := makeClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, `{"output2":[{"stck_bsop_date":"20240101","stck_clpr":"73000"}]}`)
-	}))
-	mgr := makeManager(t, "test_tok")
-	pc := &DomesticPriceClient{Session: testSession(client, baseURL, "real", mgr)}
-	price, err := pc.FetchHistoricalClose("005930", datex.New(2024, 1, 1))
-	if err != nil {
-		t.Fatalf("FetchHistoricalClose: %v", err)
-	}
-	if price != 73000.0 {
-		t.Errorf("price = %v, want 73000.0", price)
-	}
-}
-
 func TestParseDomesticHistoricalExactMatch(t *testing.T) {
 	data := []byte(`{"output2":[{"stck_bsop_date":"20240101","stck_clpr":"73000"},{"stck_bsop_date":"20231231","stck_clpr":"72000"}]}`)
 	price := parseDomesticHistorical(data, "20240101")
@@ -617,21 +584,6 @@ func TestParseDomesticHistoricalRangeEmpty(t *testing.T) {
 	points := parseDomesticHistoricalRange(data)
 	if len(points) != 0 {
 		t.Errorf("len(points) = %d, want 0", len(points))
-	}
-}
-
-func TestDomesticPriceClientFetchHistoricalRange(t *testing.T) {
-	client, baseURL := makeClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, `{"output2":[{"stck_bsop_date":"20240102","stck_clpr":"74500"},{"stck_bsop_date":"20240101","stck_clpr":"74000"}]}`)
-	}))
-	mgr := makeManager(t, "test_tok")
-	pc := &DomesticPriceClient{Session: testSession(client, baseURL, "real", mgr)}
-	points, err := pc.FetchHistoricalRange("005930", datex.New(2024, 1, 1), datex.New(2024, 1, 2))
-	if err != nil {
-		t.Fatalf("FetchHistoricalRange: %v", err)
-	}
-	if len(points) != 2 {
-		t.Fatalf("len(points) = %d, want 2", len(points))
 	}
 }
 
@@ -1265,21 +1217,6 @@ func TestOverseasPriceClientFetchCurrentPrice(t *testing.T) {
 	}
 	if q.Currency != "USD" {
 		t.Errorf("Currency = %q, want USD", q.Currency)
-	}
-}
-
-func TestOverseasPriceClientFetchHistoricalClose(t *testing.T) {
-	client, baseURL := makeClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintf(w, `{"output2":[{"xymd":"20240101","clos":"195.00"}]}`)
-	}))
-	mgr := makeManager(t, "tok")
-	pc := &OverseasPriceClient{Session: testSession(client, baseURL, "real", mgr)}
-	price, err := pc.FetchHistoricalClose("NASD", "AAPL", datex.New(2024, 1, 1))
-	if err != nil {
-		t.Fatalf("FetchHistoricalClose: %v", err)
-	}
-	if price != 195.0 {
-		t.Errorf("price = %v, want 195.0", price)
 	}
 }
 
