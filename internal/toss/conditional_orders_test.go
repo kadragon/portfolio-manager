@@ -3,11 +3,14 @@ package toss
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/kadragon/portfolio-manager/internal/models"
 )
 
 func TestCreateConditionalOrderValidation(t *testing.T) {
@@ -336,3 +339,20 @@ func TestCancelConditionalOrderHTTPError(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+func TestCancelConditionalOrderRequiresConfirmation(t *testing.T) {
+	for _, status := range []int{http.StatusOK, http.StatusAccepted} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			srv := tokenOnlyServer(t, func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(status)
+				fmt.Fprint(w, `{"result":null}`)
+			})
+			defer srv.Close()
+			client := NewClient(srv.Client(), srv.URL, "cid", "secret")
+			err := client.CancelConditionalOrder(t.Context(), "7", "cond-1")
+			if !errors.Is(err, models.ErrOrderOutcomeUnknown) {
+				t.Fatalf("HTTP %d: got %v, want unknown outcome", status, err)
+			}
+		})
+	}
+}

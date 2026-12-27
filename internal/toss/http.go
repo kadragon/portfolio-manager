@@ -88,8 +88,7 @@ func doPost[T any](ctx context.Context, c *Client, prefix, path string, body any
 	return doRequest[T](c, prefix, req)
 }
 
-// doDelete issues an authenticated DELETE and decodes the {"result": T}
-// envelope.
+// doDelete issues an authenticated DELETE expecting a 204 cancellation confirmation.
 func doDelete[T any](ctx context.Context, c *Client, prefix, path string, headers map[string]string) (T, error) {
 	var zero T
 	token, err := c.accessToken(ctx)
@@ -162,6 +161,9 @@ func doRequest[T any](c *Client, prefix string, req *http.Request) (T, error) {
 		// json.Unmarshal below rather than silently report a zero-value
 		// result (e.g. empty holdings, zero balance) as success.
 		return zero, nil
+	}
+	if req.Method == http.MethodDelete {
+		return zero, &responseError{fmt.Errorf("%s: expected HTTP 204, got %d", prefix, resp.StatusCode)}
 	}
 	var env apiEnvelope[T]
 	if err := json.Unmarshal(respBody, &env); err != nil {
