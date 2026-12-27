@@ -121,7 +121,8 @@ func NewPriceSyncService(
 // timing-matched returns are all-or-nothing per benchmark, so a single unpriced
 // deposit blanks the whole comparison. A date whose provisional quote could not be
 // replaced counts too, and so does one skipped because the benchmark's current
-// quote failed.
+// quote failed. A close in a different currency from the current price also
+// leaves a gap, even when the row itself is confirmed.
 //
 // UnsavedPrices counts current prices that were fetched but could not be stored;
 // those tickers keep their previous price.
@@ -166,12 +167,23 @@ func (s *PriceSyncService) SyncOnce(ctx context.Context) (SyncResult, error) {
 			// The historical closes are skipped along with the quote. A deposit date
 			// that fell on a market holiday counts even when an earlier close is
 			// cached: this pass could not confirm the market was shut.
+			if len(target.depositDates) == 0 {
+				continue
+			}
+			// The dashboard falls back to the cached current price on a quote failure.
+			current, err := NewPriceService(s.stockPrices).WithTodayProvider(s.now).LatestPrice(ctx, target.ticker)
+			if err != nil {
+				log.Printf("price sync: %v", err)
+			}
+			requiresKRW := slices.ContainsFunc(timingMatchedBenchmarks, func(b benchmarkSpec) bool {
+				return b.ticker == target.ticker
+			})
 			for _, depositDate := range target.depositDates {
-				confirmed, err := s.hasConfirmedClose(ctx, target.ticker, depositDate)
+				confirmed, err := s.confirmedClose(ctx, target.ticker, depositDate)
 				if err != nil {
 					log.Printf("price sync: %v", err)
 				}
-				if !confirmed {
+				if confirmed == nil || current == nil || confirmed.Currency != current.Currency || (requiresKRW && current.Currency != "KRW") {
 					result.UnpricedBenchmarkDates++
 				}
 			}
@@ -190,11 +202,13 @@ func (s *PriceSyncService) SyncOnce(ctx context.Context) (SyncResult, error) {
 		// Only ManualCloseSavedAt stamps a row ahead of the clock and past the time that
 		// confirms it: today's close is already entered by hand, and the quote must not
 		// replace it. A row merely saved since this pass started is not that far ahead.
+		keptDifferentCurrency := false
 		cached, err := s.stockPrices.GetByTickerAndDate(ctx, target.ticker, today)
 		if err != nil {
 			log.Printf("price sync: read %s %s: %v", target.ticker, today.ISO(), err)
 			result.UnsavedPrices++
 		} else if cached != nil && cached.UpdatedAt.After(started) && !cached.UpdatedAt.Before(confirmedFrom(cached.Currency, today)) {
+			keptDifferentCurrency = cached.Currency != quote.Currency
 			log.Printf("price sync: %s: kept today's close entered by hand", target.ticker)
 		} else if _, err := s.stockPrices.SaveAt(ctx, target.ticker, today, price, quote.Currency, quote.Name, exc, ktime.New(fetched)); err != nil {
 			log.Printf("price sync: save %s: %v", target.ticker, err)
@@ -230,7 +244,7 @@ func (s *PriceSyncService) SyncOnce(ctx context.Context) (SyncResult, error) {
 			if canceled {
 				return result, fmt.Errorf("interrupted: %w", ctx.Err())
 			}
-			if !priced {
+			if !priced || keptDifferentCurrency {
 				result.UnpricedBenchmarkDates++
 			}
 		}
@@ -352,9 +366,9 @@ func (s *PriceSyncService) saveHistoricalPoint(
 	quote PriceQuote,
 	exc sql.NullString,
 ) (saved, skipped bool, err error) {
-	confirmed, err := s.hasConfirmedClose(ctx, ticker, p.Date)
-	if err != nil || confirmed {
-		return false, confirmed, err
+	confirmed, err := s.confirmedClose(ctx, ticker, p.Date)
+	if err != nil || confirmed != nil {
+		return false, confirmed != nil, err
 	}
 	price, parseErr := numeric.FromString(fmt.Sprintf("%g", p.Price))
 	if parseErr == nil && price.IsPositive() {
@@ -423,12 +437,12 @@ func (s *PriceSyncService) prefetchBenchmarkDepositRanges(
 	for _, window := range depositPrefetchWindows(dates) {
 		missing := make([]datex.Date, 0, len(window))
 		for _, d := range window {
-			confirmed, err := s.hasConfirmedClose(ctx, ticker, d)
+			confirmed, err := s.confirmedClose(ctx, ticker, d)
 			if err != nil {
 				log.Printf("price sync: %v", err)
 				continue
 			}
-			if !confirmed {
+			if confirmed == nil {
 				missing = append(missing, d)
 			}
 		}
@@ -462,15 +476,18 @@ func (s *PriceSyncService) prefetchBenchmarkDepositRanges(
 	return false
 }
 
-// hasConfirmedClose reports whether date has its own close on record. An older close
+// confirmedClose returns the confirmed close for this exact date, if any. An older close
 // never counts: only asking for the exact date tells a market holiday from a session
 // that was never fetched, so a holiday costs one call on every sync.
-func (s *PriceSyncService) hasConfirmedClose(ctx context.Context, ticker string, date datex.Date) (bool, error) {
+func (s *PriceSyncService) confirmedClose(ctx context.Context, ticker string, date datex.Date) (*models.StockPrice, error) {
 	cached, err := s.stockPrices.GetByTickerAndDate(ctx, ticker, date)
 	if err != nil {
-		return false, fmt.Errorf("read historical %s %s: %w", ticker, date.ISO(), err)
+		return nil, fmt.Errorf("read historical %s %s: %w", ticker, date.ISO(), err)
 	}
-	return standsAsClose(cached, s.now()), nil
+	if !standsAsClose(cached, s.now()) {
+		return nil, nil
+	}
+	return cached, nil
 }
 
 // syncHistoricalDates returns the fixed 1y/6m/1m/1d checkpoints synced for every
@@ -577,12 +594,18 @@ func (s *PriceSyncService) syncHistoricalClose(
 	quote PriceQuote,
 	exc sql.NullString,
 ) (ok, canceled, fetchFailed bool) {
-	confirmed, err := s.hasConfirmedClose(ctx, ticker, targetDate)
+	confirmed, err := s.confirmedClose(ctx, ticker, targetDate)
 	if err != nil {
 		log.Printf("price sync: %v", err)
 		return false, false, true
 	}
-	if confirmed {
+	if confirmed != nil {
+		// Preserve manual closes. An incompatible currency is not a holiday,
+		// so an earlier price cannot make this date usable by the dashboard.
+		if confirmed.Currency != quote.Currency {
+			log.Printf("price sync: %s %s: cached %s close differs from %s quote", ticker, targetDate.ISO(), confirmed.Currency, quote.Currency)
+			return false, false, true
+		}
 		return true, false, false
 	}
 	delay(ctx)
@@ -645,11 +668,12 @@ func syncTargets(stocks []models.Stock, deposits []datex.Date) []priceSyncTarget
 			if st.Exchange == nil || *st.Exchange == "" {
 				continue
 			}
-			if target.preferredExchange != "" && target.preferredExchange != *st.Exchange {
+			exchange := models.LongExchangeCode(*st.Exchange)
+			if target.preferredExchange != "" && target.preferredExchange != exchange {
 				target.preferredExchange = "" // Conflicting hints: let the client resolve it.
 				break
 			}
-			target.preferredExchange = *st.Exchange
+			target.preferredExchange = exchange
 		}
 	}
 	for _, b := range benchmarks {

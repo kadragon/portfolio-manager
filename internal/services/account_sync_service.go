@@ -129,6 +129,13 @@ func (s *KisAccountSyncService) SyncAccount(
 		"acnt_prdt_cd": acntPrdtCd,
 	}
 
+	// A holdings-only sync or manual edit does not change the account timestamp.
+	// Take a baseline before broker I/O and check it under the writer lock.
+	existingHoldings, err := s.holdings.ListByAccount(ctx, account.ID)
+	if err != nil {
+		return models.KisAccountSyncResult{}, err
+	}
+
 	snapshot, err := s.client.FetchAccountSnapshot(cano, acntPrdtCd)
 	if err != nil {
 		s.logEvent(baseEvent, map[string]any{
@@ -245,12 +252,15 @@ func (s *KisAccountSyncService) SyncAccount(
 		if current == nil || !current.UpdatedAt.Equal(account.UpdatedAt) {
 			return models.KisAccountSyncResult{}, errors.New("account changed while fetching balances; retry sync")
 		}
+		latest, err := tx.Holdings.ListByAccount(ctx, account.ID)
+		if err != nil {
+			return models.KisAccountSyncResult{}, err
+		}
+		if !sameHoldings(existingHoldings, latest) {
+			return models.KisAccountSyncResult{}, errors.New("holdings changed while fetching balances; retry sync")
+		}
+		existingHoldings = latest
 		holdings, accounts = tx.Holdings, tx.Accounts
-	}
-
-	existingHoldings, err := holdings.ListByAccount(ctx, account.ID)
-	if err != nil {
-		return models.KisAccountSyncResult{}, err
 	}
 
 	if len(snapshot.Holdings) == 0 && len(existingHoldings) > 0 && !allowEmptySnapshot {
@@ -372,15 +382,16 @@ func (s *KisAccountSyncService) SyncAccount(
 	}
 
 	result := models.KisAccountSyncResult{
-		AccountID:         account.ID,
-		CashBalance:       cashBalance,
-		OldCashBalance:    oldCash,
-		CashBalanceKRW:    cashBalanceKRW,
-		CashBalanceUSD:    cashBalanceUSD,
-		USDKRWRate:        snapshot.USDKRWRate,
-		HoldingCount:      len(targetQty),
-		CreatedStockCount: createdStockCount,
-		HoldingChanges:    holdingChanges,
+		AccountID:          account.ID,
+		CashBalance:        cashBalance,
+		OldCashBalance:     oldCash,
+		CashBalanceUpdated: !snapshot.PreserveCashBalance,
+		CashBalanceKRW:     cashBalanceKRW,
+		CashBalanceUSD:     cashBalanceUSD,
+		USDKRWRate:         snapshot.USDKRWRate,
+		HoldingCount:       len(targetQty),
+		CreatedStockCount:  createdStockCount,
+		HoldingChanges:     holdingChanges,
 	}
 
 	if tx != nil {
@@ -404,7 +415,7 @@ func (s *KisAccountSyncService) SyncAccount(
 		"event":                "sync_success",
 		"old_cash_balance":     oldCash.String(),
 		"cash_balance":         cashBalance.String(),
-		"cash_balance_updated": !snapshot.PreserveCashBalance,
+		"cash_balance_updated": result.CashBalanceUpdated,
 		"holding_count":        len(targetQty),
 		"created_stock_count":  createdStockCount,
 		"allow_empty_snapshot": allowEmptySnapshot,
@@ -421,6 +432,23 @@ func decimalString(value *numeric.Decimal) any {
 		return nil
 	}
 	return value.String()
+}
+
+func sameHoldings(before, after []models.Holding) bool {
+	if len(before) != len(after) {
+		return false
+	}
+	byID := make(map[uuidx.UUID]models.Holding, len(before))
+	for _, h := range before {
+		byID[h.ID] = h
+	}
+	for _, h := range after {
+		old, ok := byID[h.ID]
+		if !ok || old.StockID != h.StockID || !old.Quantity.Equal(h.Quantity.Decimal) || !old.UpdatedAt.Equal(h.UpdatedAt) {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *KisAccountSyncService) getOrCreateSyncGroupID(ctx context.Context) (uuidx.UUID, error) {

@@ -1023,7 +1023,7 @@ func (q *Queries) ListStocksByTicker(ctx context.Context, ticker string) ([]Stoc
 }
 
 const listTickerExchanges = `-- name: ListTickerExchanges :many
-SELECT DISTINCT exchange FROM stocks WHERE ticker = ? AND exchange IS NOT NULL LIMIT 2
+SELECT DISTINCT exchange FROM stocks WHERE ticker = ? AND exchange IS NOT NULL AND exchange <> ''
 `
 
 func (q *Queries) ListTickerExchanges(ctx context.Context, ticker string) ([]sql.NullString, error) {

@@ -9,11 +9,13 @@ exactly where a slip is costliest.
 Input: JSON on stdin or --file, shaped as:
 {
   "accounts": [
-    {"name": "ISA", "existing_cash_krw": 1000000,
+    {"name": "ISA", "existing_cash_krw": 1000000, "cash_balance_updated": true,
      "sell_proceeds_krw": 500000, "planned_buys_krw": 1400000}
   ]
 }
 
+For post-sale syncs, copy CashBalanceUpdated into cash_balance_updated.
+Treat a missing sync flag as false. Accounts without sales may omit the field.
 existing_cash_krw should be a freshly-synced broker balance (`pm sync -account`),
 taken *after* Phase A's sells for any account that sold — not the plan's
 pre-trade cash plus an estimated sell_proceeds_krw. An order's success status
@@ -24,7 +26,7 @@ explicit, clearly-labeled estimate when a resync genuinely isn't possible.
 planned_buys_krw: sum of the buy lines still to execute in Phase B for that
 account.
 
-Exit 0 = every account's buys fit; exit 1 = at least one account is short
+Exit 0 = every account's buys fit; exit 1 = cash is short or unconfirmed
 (see printed detail) — this gates Phase B, it does not decide what to do
 about a shortfall (that's the agent's job: ask the user).
 """
@@ -62,6 +64,8 @@ def main() -> None:
         available = cash + proceeds
         if buys < 0 or proceeds < 0:
             failures.append(f"[account:{a['name']}] buys and proceeds must be nonnegative")
+        elif buys > 0 and a.get("cash_balance_updated", True) is not True:
+            failures.append(f"[account:{a['name']}] cash was not confirmed by the broker")
         elif buys > available:
             shortfall = buys - available
             failures.append(

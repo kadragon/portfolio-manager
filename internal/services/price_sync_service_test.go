@@ -13,6 +13,7 @@ import (
 	"github.com/kadragon/portfolio-manager/internal/datex"
 	"github.com/kadragon/portfolio-manager/internal/db"
 	"github.com/kadragon/portfolio-manager/internal/ktime"
+	"github.com/kadragon/portfolio-manager/internal/models"
 	"github.com/kadragon/portfolio-manager/internal/numeric"
 	"github.com/kadragon/portfolio-manager/internal/repositories"
 	"github.com/kadragon/portfolio-manager/internal/services"
@@ -100,6 +101,9 @@ func (c *trackingClient) GetPrice(ticker, exchange string) (services.PriceQuote,
 	}
 	if q, ok := c.quotesByTicker[ticker]; ok {
 		return q, nil
+	}
+	if slices.Contains(timingMatchedTickers, ticker) {
+		return services.PriceQuote{Symbol: ticker, Currency: "KRW", Price: 100.0}, nil
 	}
 	return services.PriceQuote{Symbol: ticker, Currency: "USD", Price: 100.0}, nil
 }
@@ -1570,6 +1574,100 @@ func TestPriceSyncSharedTickerCountsEachGapOnce(t *testing.T) {
 	for _, st := range all {
 		if st.Exchange == nil || *st.Exchange != "AMEX" {
 			t.Errorf("exchange not updated on %v", st)
+		}
+	}
+}
+
+func TestPriceSyncReportsIncompatibleBenchmarkClose(t *testing.T) {
+	services.SetSyncCallDelayForTest(t, 0)
+	c := newPortfolioContainer(t)
+	ctx := t.Context()
+	deposit := datex.New(2024, time.March, 12)
+	today := datex.New(2026, time.June, 1)
+	mustCreateDeposit(t, ctx, c.Deposits, deposit)
+	const ticker = "360750"
+	// A manual USD close cannot price a KRW deposit. Keep it for correction.
+	if _, err := c.StockPrices.Save(ctx, ticker, deposit, numeric.FromInt(10), "USD", "", sql.NullString{}); err != nil {
+		t.Fatal(err)
+	}
+	client := newClusteredDepositClient()
+	svc := services.NewPriceSyncService(client, c.StockPrices, c.Stocks, c.Deposits)
+	svc.SetNowForTest(today.Add(12 * time.Hour))
+	// Compare a cold cache, a successful refresh, and a failure with a cached current price.
+	for _, failQuote := range []bool{true, false, true} {
+		client.quoteErrTickers = map[string]bool{ticker: failQuote}
+		result := mustSyncOnce(t, ctx, svc)
+		rates := benchmarkRates(t, c, today, services.BenchmarkModeTimingMatched)
+		if rates[ticker] != "nil" || result.UnpricedBenchmarkDates != 1 {
+			t.Errorf("quote failed=%t: rate=%s, unpriced=%d, want nil and one gap", failQuote, rates[ticker], result.UnpricedBenchmarkDates)
+		}
+	}
+	row, err := c.StockPrices.GetByTickerAndDate(ctx, ticker, deposit)
+	if err != nil || row == nil || row.Currency != "USD" || row.Price.String() != "10" {
+		t.Fatalf("manual close changed: %+v, %v", row, err)
+	}
+
+	// The mismatch can also be on today's retained manual close.
+	saveClose(t, c.StockPrices, ticker, deposit, 100)
+	if _, err := c.StockPrices.SaveAt(ctx, ticker, today, numeric.FromInt(10), "USD", "", sql.NullString{}, ktime.New(today.Add(32*time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	client.quoteErrTickers = nil
+	if got := mustSyncOnce(t, ctx, svc).UnpricedBenchmarkDates; got != 1 {
+		t.Errorf("retained USD current price: got %d gaps, want 1", got)
+	}
+}
+
+type exchangeProbe struct {
+	trackingClient
+	hints []string
+}
+
+func (p *exchangeProbe) GetPrice(ticker, exchange string) (services.PriceQuote, error) {
+	if ticker == "ABC" {
+		p.hints = append(p.hints, models.LongExchangeCode(exchange))
+	}
+	return p.trackingClient.GetPrice(ticker, exchange)
+}
+
+func TestSharedTickerExchangeAliases(t *testing.T) {
+	for _, tc := range []struct {
+		codes []string
+		want  string
+	}{
+		{[]string{"NYS", "NYSE"}, "NYSE"},
+		{[]string{"NYS", "NYSE", "NASD"}, ""},
+	} {
+		prices, stocks, groups, deposits := newSyncRepos(t)
+		ctx := t.Context()
+		for _, code := range tc.codes {
+			group, err := groups.Create(ctx, code, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			st, err := stocks.Create(ctx, "ABC", group.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := stocks.UpdateExchange(ctx, st.ID, code); err != nil {
+				t.Fatal(err)
+			}
+		}
+		client := &exchangeProbe{}
+		svc := services.NewPriceSyncService(client, prices, stocks, deposits)
+		day := datex.New(2024, time.March, 12)
+		if _, err := svc.BackfillRange(ctx, "ABC", day, day); err != nil {
+			t.Fatal(err)
+		}
+		mustSyncOnce(t, ctx, svc)
+		if len(client.hints) != 2 {
+			t.Fatalf("expected one quote per operation for %v, got %v", tc.codes, client.hints)
+		}
+		if client.hints[0] != tc.want {
+			t.Errorf("backfill with %v: got %q, want %q", tc.codes, client.hints[0], tc.want)
+		}
+		if client.hints[1] != tc.want {
+			t.Errorf("sync with %v: got %q, want %q", tc.codes, client.hints[1], tc.want)
 		}
 	}
 }

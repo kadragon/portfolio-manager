@@ -34,7 +34,10 @@ go run ./cmd/pm sync -account "<name or unique substring>"
   `CashBalance`, raw `CashBalanceKRW` / `CashBalanceUSD`, optional `USDKRWRate`,
   `OldCashBalance`, `HoldingCount`, `CreatedStockCount`, and a `HoldingChanges` list — summarize
   the deltas for the user (what changed, not just "synced"). A `null` currency component means
-  a legacy balance that has not yet been split by a broker sync; zero means a confirmed zero.
+  a legacy balance that has not yet been split by a broker sync. Check `CashBalanceUpdated`
+  before reporting cash. When true, even zero is confirmed by the broker. When false, holdings
+  synced but cash was not reported. Label the balance as previously stored and do not use it
+  to size new orders. An older CLI without this flag cannot confirm freshness.
 - **Empty-snapshot guard**: if the broker returns zero holdings while the account has existing
   ones on file, the sync stops with an error asking for confirmation, to avoid silently wiping
   real positions on a transient API hiccup. Ask the user: "정말 전량 매도해서 비어 있는 게 맞나요?"
@@ -60,7 +63,9 @@ closes) and returns `{"status": "synced"}` on success — per-ticker fetch failu
 internally, not surfaced as a command failure, so a "synced" result doesn't guarantee every
 single ticker actually updated. `"synced_incomplete"` means `unsaved_prices` fetched current
 prices could not be written to the database (the log names the tickers and the error), or
-`unpriced_benchmark_dates` deposit dates have no close for a benchmark. When the database cannot list the stocks or deposits, the
+`unpriced_benchmark_dates` deposit dates lack a usable benchmark close. A confirmed close
+in a different currency from the current price is counted as a gap and kept for manual correction.
+When the database cannot list the stocks or deposits, the
 command fails with an error and refreshes nothing. If a specific ticker still looks stale after
 this, that's a kis-debug question (price client / exchange routing), not something to retry
 blindly.
