@@ -451,3 +451,17 @@ func TestRejectUnparsedConfirmation(t *testing.T) {
 		t.Fatalf("expected usage error before account lookup, got %v: %s", err, out)
 	}
 }
+
+func TestConditionalPreviewRejectsInvalidSingleLeg(t *testing.T) {
+	for _, action := range []string{"create-conditional", "modify-conditional"} {
+		for _, first := range []toss.ConditionRequest{
+			{OrderSide: "HOLD", TriggerPrice: "100"},
+			{OrderSide: "BUY", TriggerPrice: "100", OrderPrice: "99"},
+		} {
+			err := validateAction(action, "", "id", "MARKET", "1", "ABC", "SINGLE", "2030-01-01", first, nil)
+			if err == nil {
+				t.Errorf("%s accepted invalid SINGLE market leg %+v", action, first)
+			}
+		}
+	}
+}
