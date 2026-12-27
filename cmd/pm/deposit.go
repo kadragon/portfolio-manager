@@ -72,44 +72,14 @@ func depositAdd(ctx context.Context, c *container.Container, args []string) erro
 		return fmt.Errorf("invalid -date: %w", err)
 	}
 
-	noteStr := strings.TrimSpace(*noteRaw)
-	note := sql.NullString{}
-	var notePtr *sql.NullString
-	if noteStr != "" {
-		note = sql.NullString{String: noteStr, Valid: true}
-		notePtr = &note
-	}
-
-	existing, err := c.Deposits.GetByDate(ctx, depositDate)
+	note := strings.TrimSpace(*noteRaw)
+	saved, err := c.Deposits.Accumulate(ctx, c.DB, amount, depositDate, sql.NullString{String: note, Valid: note != ""})
 	if err != nil {
-		return fmt.Errorf("get deposit by date: %w", err)
+		return fmt.Errorf("add deposit: %w", err)
 	}
-	// deposit_date is unique, so a second entry on the same day (e.g. a
-	// contribution and a withdrawal) accumulates into the existing row
-	// instead of overwriting it.
-	if existing != nil {
-		merged := numeric.Wrap(existing.Amount.Add(amount.Decimal))
-		if notePtr != nil && existing.Note.Valid && existing.Note.String != "" {
-			note = sql.NullString{String: existing.Note.String + " / " + noteStr, Valid: true}
-			notePtr = &note
-		}
-		updated, err := c.Deposits.Update(ctx, existing.ID, merged, depositDate, notePtr)
-		if err != nil {
-			return fmt.Errorf("update deposit: %w", err)
-		}
-		return printJSON(updated)
-	}
-
-	created, err := c.Deposits.Create(ctx, amount, depositDate, note)
-	if err != nil {
-		return fmt.Errorf("create deposit: %w", err)
-	}
-	return printJSON(created)
+	return printJSON(saved)
 }
 
-// depositUpdate applies only the flags the caller explicitly passed (via
-// fs.Visit) on top of the existing deposit, mirroring the web edit form's
-// partial-update and note-sentinel behaviour.
 func depositUpdate(ctx context.Context, c *container.Container, args []string) error {
 	fs := flag.NewFlagSet("pm deposit update", flag.ExitOnError)
 	idRaw := fs.String("id", "", "deposit id (required)")
