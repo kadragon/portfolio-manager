@@ -40,7 +40,7 @@ SELECT id, ticker, group_id, exchange, created_at, updated_at, name, asset_class
 SELECT id, ticker, group_id, exchange, created_at, updated_at, name, asset_class, security_group FROM stocks WHERE ticker = ? LIMIT 2;
 
 -- name: ListTickerExchanges :many
-SELECT DISTINCT exchange FROM stocks WHERE ticker = ? AND exchange IS NOT NULL LIMIT 2;
+SELECT DISTINCT exchange FROM stocks WHERE ticker = ? AND exchange IS NOT NULL AND exchange <> '';
 
 -- name: UpdateStockTicker :one
 UPDATE stocks SET ticker = ?, updated_at = ? WHERE id = ?

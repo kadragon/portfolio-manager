@@ -102,10 +102,20 @@ func (r *StockRepository) ExchangeHint(ctx context.Context, ticker string) (stri
 	if err != nil {
 		return "", err
 	}
-	if len(rows) != 1 {
+	switch len(rows) {
+	case 0:
 		return "", nil
+	case 1:
+		return rows[0].String, nil
 	}
-	return rows[0].String, nil
+	// Two distinct spellings can name one venue. A third can still conflict.
+	hint := models.LongExchangeCode(rows[0].String)
+	for _, row := range rows[1:] {
+		if models.LongExchangeCode(row.String) != hint {
+			return "", nil
+		}
+	}
+	return hint, nil
 }
 
 // UpdateTicker changes the stock's ticker symbol.

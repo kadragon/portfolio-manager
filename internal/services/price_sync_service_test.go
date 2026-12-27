@@ -13,6 +13,7 @@ import (
 	"github.com/kadragon/portfolio-manager/internal/datex"
 	"github.com/kadragon/portfolio-manager/internal/db"
 	"github.com/kadragon/portfolio-manager/internal/ktime"
+	"github.com/kadragon/portfolio-manager/internal/models"
 	"github.com/kadragon/portfolio-manager/internal/numeric"
 	"github.com/kadragon/portfolio-manager/internal/repositories"
 	"github.com/kadragon/portfolio-manager/internal/services"
@@ -1614,5 +1615,59 @@ func TestPriceSyncReportsIncompatibleBenchmarkClose(t *testing.T) {
 	client.quoteErrTickers = nil
 	if got := mustSyncOnce(t, ctx, svc).UnpricedBenchmarkDates; got != 1 {
 		t.Errorf("retained USD current price: got %d gaps, want 1", got)
+	}
+}
+
+type exchangeProbe struct {
+	trackingClient
+	hints []string
+}
+
+func (p *exchangeProbe) GetPrice(ticker, exchange string) (services.PriceQuote, error) {
+	if ticker == "ABC" {
+		p.hints = append(p.hints, models.LongExchangeCode(exchange))
+	}
+	return p.trackingClient.GetPrice(ticker, exchange)
+}
+
+func TestSharedTickerExchangeAliases(t *testing.T) {
+	for _, tc := range []struct {
+		codes []string
+		want  string
+	}{
+		{[]string{"NYS", "NYSE"}, "NYSE"},
+		{[]string{"NYS", "NYSE", "NASD"}, ""},
+	} {
+		prices, stocks, groups, deposits := newSyncRepos(t)
+		ctx := t.Context()
+		for _, code := range tc.codes {
+			group, err := groups.Create(ctx, code, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			st, err := stocks.Create(ctx, "ABC", group.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := stocks.UpdateExchange(ctx, st.ID, code); err != nil {
+				t.Fatal(err)
+			}
+		}
+		client := &exchangeProbe{}
+		svc := services.NewPriceSyncService(client, prices, stocks, deposits)
+		day := datex.New(2024, time.March, 12)
+		if _, err := svc.BackfillRange(ctx, "ABC", day, day); err != nil {
+			t.Fatal(err)
+		}
+		mustSyncOnce(t, ctx, svc)
+		if len(client.hints) != 2 {
+			t.Fatalf("expected one quote per operation for %v, got %v", tc.codes, client.hints)
+		}
+		if client.hints[0] != tc.want {
+			t.Errorf("backfill with %v: got %q, want %q", tc.codes, client.hints[0], tc.want)
+		}
+		if client.hints[1] != tc.want {
+			t.Errorf("sync with %v: got %q, want %q", tc.codes, client.hints[1], tc.want)
+		}
 	}
 }

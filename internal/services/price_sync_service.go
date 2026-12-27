@@ -668,11 +668,12 @@ func syncTargets(stocks []models.Stock, deposits []datex.Date) []priceSyncTarget
 			if st.Exchange == nil || *st.Exchange == "" {
 				continue
 			}
-			if target.preferredExchange != "" && target.preferredExchange != *st.Exchange {
+			exchange := models.LongExchangeCode(*st.Exchange)
+			if target.preferredExchange != "" && target.preferredExchange != exchange {
 				target.preferredExchange = "" // Conflicting hints: let the client resolve it.
 				break
 			}
-			target.preferredExchange = *st.Exchange
+			target.preferredExchange = exchange
 		}
 	}
 	for _, b := range benchmarks {
