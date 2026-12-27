@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strconv"
 
 	"github.com/kadragon/portfolio-manager/internal/container"
 	"github.com/kadragon/portfolio-manager/internal/models"
@@ -24,7 +25,7 @@ func main() {
 	account := flag.String("account", "", "account UUID, exact name, or unique name substring (e.g. ISA, TOSS)")
 	ticker := flag.String("ticker", "", "ticker symbol")
 	side := flag.String("side", "", "buy or sell")
-	qty := flag.Int("qty", 0, "share quantity")
+	qtyText := flag.String("qty", "", "share quantity (base 10)")
 	exchange := flag.String("exchange", "", "overseas exchange order-code (NASD/NYSE/AMEX); leave empty for domestic")
 	currency := flag.String("currency", "KRW", "currency recorded on the execution log (KRW/USD)")
 	price := flag.String("price", "", "limit price; empty places a market order. A limit buy reserves exactly price×qty, unlike a market buy which reserves at the daily upper limit")
@@ -35,8 +36,9 @@ func main() {
 		os.Exit(2)
 	}
 
-	_, usageErr := services.ValidateOrderSideAndQuantity(*side, *qty)
-	if *account == "" || *ticker == "" || usageErr != nil {
+	qty, qtyErr := strconv.Atoi(*qtyText)
+	normalizedSide, usageErr := services.ValidateOrderSideAndQuantity(*side, qty)
+	if *account == "" || *ticker == "" || qtyErr != nil || usageErr != nil {
 		fmt.Fprintln(os.Stderr, "usage: rebalance-order -account NAME_OR_UUID -ticker TICKER -side buy|sell -qty N [-exchange NASD] [-currency KRW] [-yes]")
 		os.Exit(2)
 	}
@@ -79,7 +81,7 @@ func main() {
 	default:
 		log.Fatal(target.NotLinkedError())
 	}
-	order, err := services.PrepareOrder(*ticker, *side, *qty, *exchange, *currency, *price)
+	order, err := services.PrepareOrder(*ticker, *side, qty, *exchange, *currency, *price)
 	if err != nil {
 		if *yes {
 			log.Fatalf("order not placed: %v", err)
@@ -88,7 +90,7 @@ func main() {
 	}
 	if !*yes {
 		fmt.Printf("[DRY RUN] account=%q id=%s ticker=%s side=%s qty=%d exchange=%s currency=%s type=%s\n(rerun with -yes to actually place this order)\n",
-			target.Name, target.ID, order.Ticker(), *side, *qty, *exchange, *currency, order.PreviewType())
+			target.Name, target.ID, order.Ticker(), normalizedSide, qty, *exchange, *currency, order.PreviewType())
 		return
 	}
 

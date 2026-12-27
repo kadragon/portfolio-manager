@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kadragon/portfolio-manager/internal/ktime"
 	"github.com/kadragon/portfolio-manager/internal/models"
 	"github.com/kadragon/portfolio-manager/internal/numeric"
 	"github.com/kadragon/portfolio-manager/internal/uuidx"
@@ -127,8 +128,8 @@ func PrepareOrder(ticker, side string, quantity int, exchange, currency, price s
 	if record.Ticker == "" {
 		return PreparedOrder{}, fmt.Errorf("ticker must not be empty")
 	}
-	price = strings.TrimSpace(price)
 	if price != "" {
+		price = strings.TrimSpace(price)
 		value, err := numeric.FromString(price)
 		if err != nil {
 			return PreparedOrder{}, fmt.Errorf("price must be a valid number, got %q", price)
@@ -196,6 +197,7 @@ func (s *OrderExecutionService) PlaceResolvedOrder(ctx context.Context, account 
 		defer cancel()
 	}
 	record.Status, record.Message, record.RawResponse = status, message, raw
+	record.CreatedAt = ktime.Now() // Keep the outcome time even if the audit write stalls or fails.
 	saved, cerr := s.executions.Create(ctx, record)
 	if cerr != nil {
 		// The order attempt itself (status/message) already happened and must not
@@ -246,7 +248,8 @@ func classifyOrderResult(broker models.Broker, raw map[string]any, err error) (s
 		return "success", ""
 	}
 	rtCode, ok := raw["rt_cd"].(string)
-	if !ok || strings.TrimSpace(rtCode) == "" {
+	// Only an exact result code can establish acceptance or rejection.
+	if !ok || len(rtCode) != 1 || rtCode[0] < '0' || rtCode[0] > '9' {
 		return "unconfirmed", "KIS order response has no readable rt_cd; check KIS order history before retrying"
 	}
 	if rtCode != "0" {

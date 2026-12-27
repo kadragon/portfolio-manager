@@ -52,6 +52,15 @@ class CheckCashAvailabilityTest(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("PASS", out)
 
+    def test_signed_buy_cannot_bypass_cash_check(self):
+        code, out, _ = run({"accounts": [
+            {"name": "ISA", "existing_cash_krw": 1000,
+             "sell_proceeds_krw": 0, "planned_buys_krw": -5000},
+        ]})
+        self.assertEqual(code, 1)
+        self.assertIn("[account:ISA]", out)
+        self.assertIn("negative", out)
+
     def test_missing_accounts_array_exits_nonzero(self):
         code, _, _ = run({})
         self.assertNotEqual(code, 0)

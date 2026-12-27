@@ -137,6 +137,97 @@ class VerifyPlanTest(unittest.TestCase):
         self.assertIn("account-level net trade", out)
         self.assertIn("!= group-level net trade", out)
 
+    def test_net_zero_cannot_hide_unfunded_group_trades(self):
+        plan = {
+            "accounts": [
+                {"name": "ISA", "pre_value_krw": 100000, "cash_krw": 0,
+                 "buys_krw": 1000, "sells_krw": 1000},
+            ],
+            "groups": [
+                {"name": "A", "pre_value_krw": 60000, "trade_krw": -10000,
+                 "effective_target_pct": 50, "band_pct": 1},
+                {"name": "B", "pre_value_krw": 40000, "trade_krw": 10000,
+                 "effective_target_pct": 50, "band_pct": 1},
+            ],
+        }
+        code, out, _ = run(plan)
+        self.assertEqual(code, 1)
+        self.assertIn("group net buys 10000 exceed account buys 1000", out)
+
+        # Opposing trades within a group can legitimately net out.
+        plan["accounts"][0].update(buys_krw=12000, sells_krw=12000)
+        self.assertEqual(run(plan)[0], 0)
+
+    def test_signed_account_trades_cannot_cancel_valid_trades(self):
+        code, out, _ = run({
+            "accounts": [
+                {"name": "ISA", "pre_value_krw": 10000, "cash_krw": 0,
+                 "buys_krw": -5000, "sells_krw": -5000},
+                {"name": "TOSS", "pre_value_krw": 10000, "cash_krw": 0,
+                 "buys_krw": 5000, "sells_krw": 5000},
+            ],
+            "groups": [
+                {"name": "A", "pre_value_krw": 20000, "trade_krw": 0,
+                 "effective_target_pct": 100, "band_pct": 1},
+            ],
+        })
+        self.assertEqual(code, 1)
+        self.assertIn("[account:ISA]", out)
+        self.assertIn("negative", out)
+
+    def test_exit_band_does_not_allow_a_negative_position(self):
+        code, out, _ = run({
+            "accounts": [
+                {"name": "ISA", "pre_value_krw": 100000, "cash_krw": 0,
+                 "buys_krw": 12000, "sells_krw": 12000},
+            ],
+            "groups": [
+                {"name": "A", "pre_value_krw": 10000, "trade_krw": -12000,
+                 "effective_target_pct": 0, "band_pct": 5},
+                {"name": "B", "pre_value_krw": 90000, "trade_krw": 12000,
+                 "effective_target_pct": 100, "band_pct": 5},
+            ],
+        })
+        self.assertEqual(code, 1)
+        self.assertIn("[group:A]", out)
+        self.assertIn("negative", out)
+
+    def test_another_accounts_holdings_cannot_fund_a_sale(self):
+        code, out, _ = run({
+            "accounts": [
+                {"name": "ISA", "pre_value_krw": 1000, "cash_krw": 0,
+                 "buys_krw": 10000, "sells_krw": 10000},
+                {"name": "TOSS", "pre_value_krw": 99000, "cash_krw": 0,
+                 "buys_krw": 0, "sells_krw": 0},
+            ],
+            "groups": [
+                {"name": "A", "pre_value_krw": 60000, "trade_krw": -10000,
+                 "effective_target_pct": 50, "band_pct": 1},
+                {"name": "B", "pre_value_krw": 40000, "trade_krw": 10000,
+                 "effective_target_pct": 50, "band_pct": 1},
+            ],
+        })
+        self.assertEqual(code, 1)
+        self.assertIn("[account:ISA] sells 10000 exceed", out)
+
+    def test_full_exit_with_individually_rounded_holdings(self):
+        # Two holdings at 100.6 each round to 101 each, but 201 as a group.
+        code, out, _ = run({
+            "accounts": [
+                {"name": "ISA", "pre_value_krw": 101, "cash_krw": 0,
+                 "buys_krw": 101, "sells_krw": 101},
+                {"name": "TOSS", "pre_value_krw": 101, "cash_krw": 0,
+                 "buys_krw": 101, "sells_krw": 101},
+            ],
+            "groups": [
+                {"name": "A", "pre_value_krw": 201, "trade_krw": -202,
+                 "effective_target_pct": 0, "band_pct": 1},
+                {"name": "B", "pre_value_krw": 0, "trade_krw": 202,
+                 "effective_target_pct": 100, "band_pct": 1},
+            ],
+        })
+        self.assertEqual(code, 0, out)
+
     def test_missing_arrays_exits_nonzero(self):
         code, _, _ = run({"accounts": [], "groups": []})
         self.assertNotEqual(code, 0)

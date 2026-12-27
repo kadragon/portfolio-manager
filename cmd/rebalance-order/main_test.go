@@ -14,7 +14,7 @@ import (
 func TestOrderPreview(t *testing.T) {
 	if os.Getenv("PREVIEW_CHILD") == "1" {
 		flag.CommandLine = flag.NewFlagSet("preview", flag.ExitOnError)
-		os.Args = []string{"preview", "-account", "Savings", "-ticker", " aapl ", "-side", "buy", "-qty", "1", "-price", os.Getenv("PREVIEW_PRICE")}
+		os.Args = []string{"preview", "-account", "Savings", "-ticker", " aapl ", "-side", " BUY ", "-qty", "010", "-price", os.Getenv("PREVIEW_PRICE")}
 		main()
 		return
 	}
@@ -62,7 +62,7 @@ func TestOrderPreview(t *testing.T) {
 				if err != nil {
 					t.Fatalf("%v: %s", err, out)
 				}
-				for _, want := range []string{"[DRY RUN]", "ticker=AAPL side=buy", want, a.Name, a.ID.String(), "broker=" + tc.broker, tc.warning} {
+				for _, want := range []string{"[DRY RUN]", "ticker=AAPL side=buy", "qty=10 ", want, a.Name, a.ID.String(), "broker=" + tc.broker, tc.warning} {
 					if !strings.Contains(string(out), want) || strings.Contains(string(out), tc.wrong) {
 						t.Fatalf("want %q without %q, got %s", want, tc.wrong, out)
 					}
@@ -72,6 +72,7 @@ func TestOrderPreview(t *testing.T) {
 			t.Run("TestPreviewLimitPrice", func(t *testing.T) {
 				preview(t, " 12.50 ", "type=limit @ 12.50", false)
 				preview(t, "1O0", "price must be a valid number", true)
+				preview(t, "   ", "price must be a valid number", true)
 				preview(t, "0", "price must be positive", true)
 				preview(t, "-1", "price must be positive", true)
 			})

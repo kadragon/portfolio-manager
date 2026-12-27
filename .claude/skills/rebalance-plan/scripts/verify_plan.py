@@ -17,6 +17,9 @@ Input: JSON on stdin or --file, shaped as:
   ]
 }
 
+For account and group pre_value_krw, sum the snapshot holdings' value_krw
+on the same per-holding basis as the sale lines. The separately rounded
+snapshot group total can differ by several won when many holdings are sold.
 trade_krw is net (buy positive, sell negative) at the group level.
 effective_target_pct / band_pct: use the interim target and its band if
 the group is mid §Transition Schedule — see SKILL.md step 2.
@@ -67,6 +70,13 @@ def main() -> None:
         pre_value = D(a["pre_value_krw"])
         available = sells + cash
         remainder = available - buys
+        if buys < 0 or sells < 0:
+            failures.append(f"[account:{a['name']}] buys and sells must be nonnegative")
+        # Phase A sells precede all buys, including replacements in the same group.
+        if sells > pre_value:
+            failures.append(
+                f"[account:{a['name']}] sells {sells} exceed pre-trade value {pre_value}"
+            )
         if buys > available:
             failures.append(
                 f"[account:{a['name']}] buys {buys} exceed sells+cash {available}"
@@ -90,11 +100,18 @@ def main() -> None:
     # Denominator includes post-trade cash — SKILL.md computes weight_pct against
     # total portfolio value including cash, not holdings only.
     pre_total = sum(D(g["pre_value_krw"]) for g in groups)
-    trade_total = sum(D(g["trade_krw"]) for g in groups)
+    trades = [D(g["trade_krw"]) for g in groups]
+    trade_total = sum(trades)
     post_total = pre_total + trade_total + post_cash_total
-    if post_total > 0:
-        for g in groups:
-            post_value = D(g["pre_value_krw"]) + D(g["trade_krw"])
+    for g, trade in zip(groups, trades):
+        pre_value = D(g["pre_value_krw"])
+        post_value = pre_value + trade
+        # A separately rounded snapshot group can be one won below the
+        # summed sale lines. Keep the original amounts for all other checks.
+        rounded_exit = pre_value > 0 and post_value == -1
+        if post_value < 0 and not rounded_exit:
+            failures.append(f"[group:{g['name']}] negative post-trade value {post_value}")
+        elif post_total > 0:
             post_pct = post_value / post_total * D(100)
             target = D(g["effective_target_pct"])
             band = D(g["band_pct"])
@@ -112,6 +129,13 @@ def main() -> None:
             f"account-level net trade {account_delta} != group-level net trade {trade_total} "
             "— a trade was double-counted or dropped"
         )
+
+    # With equal net totals, covering all net buys also covers all net sells.
+    # Account buys may be higher when trades within one group cancel out.
+    group_buys = sum(trade for trade in trades if trade > 0)
+    account_buys = sum(D(a["buys_krw"]) for a in accounts)
+    if group_buys > account_buys:
+        failures.append(f"group net buys {group_buys} exceed account buys {account_buys}")
 
     if failures:
         print("FAIL")
