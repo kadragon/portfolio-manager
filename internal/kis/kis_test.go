@@ -1195,6 +1195,9 @@ func TestDomesticOrderClientPlaceOrderLimit(t *testing.T) {
 	if _, err := oc.PlaceOrder(context.Background(), "360750", "buy", 642, "", "27470"); err != nil {
 		t.Fatalf("PlaceOrder limit: %v", err)
 	}
+	if received["ORD_QTY"] != "642" {
+		t.Errorf("ORD_QTY = %q, want 642", received["ORD_QTY"])
+	}
 	if received["ORD_DVSN"] != "00" {
 		t.Errorf("ORD_DVSN = %q, want 00 (limit)", received["ORD_DVSN"])
 	}
@@ -1205,6 +1208,9 @@ func TestDomesticOrderClientPlaceOrderLimit(t *testing.T) {
 
 func TestDomesticOrderClientPlaceOrderSell(t *testing.T) {
 	client, baseURL := makeClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("tr_id"); got != "TTTC0011U" {
+			t.Errorf("sell tr_id = %q, want TTTC0011U", got)
+		}
 		fmt.Fprintf(w, `{"rt_cd":"0"}`)
 	}))
 	mgr := makeManager(t, "tok")
@@ -1537,6 +1543,9 @@ func TestOverseasOrderClientPlaceOrderBuy(t *testing.T) {
 
 func TestOverseasOrderClientPlaceOrderSell(t *testing.T) {
 	client, baseURL := makeClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got := r.Header.Get("tr_id"); got != "TTTT1006U" {
+			t.Errorf("sell tr_id = %q, want TTTT1006U", got)
+		}
 		fmt.Fprintf(w, `{"rt_cd":"0"}`)
 	}))
 	mgr := makeManager(t, "tok")
@@ -1992,6 +2001,10 @@ func TestBalanceRejectsIncompleteHoldingsPage(t *testing.T) {
 		`{"output1":null}`,
 		`{"output1":[{"pdno":"000660","hldg_qty":"5"},null]}`,
 		`{"output1":[{}]}`,
+		`{"output1":[{"pdno":"000660","hldg_qty":"5"},{}]}`,
+		`{"output1":[{"pdno":"000660","hldg_qty":"5"},{"hldg_qty":"3"}]}`,
+		`{"output1":[{"pdno":"  ","hldg_qty":"3"}]}`,
+		`{"output1":[{"pdno":5930,"hldg_qty":"3"}]}`,
 	} {
 		t.Run(last, func(t *testing.T) {
 			client, baseURL := makeClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

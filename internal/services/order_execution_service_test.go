@@ -129,7 +129,7 @@ func TestOrderExecutionService_PlaceOrder_NormalizesTickerCase(t *testing.T) {
 	toss := &fakeTossOrderClient{resp: map[string]any{"result": map[string]any{"orderId": "abc"}}}
 
 	svc := NewOrderExecutionService(accounts, executions, nil, toss)
-	if _, err := svc.PlaceOrder(context.Background(), "TOSS", "aapl", "sell", 3, "", "USD", ""); err != nil {
+	if _, err := svc.PlaceOrder(context.Background(), "TOSS", " aapl ", "sell", 3, "", "USD", ""); err != nil {
 		t.Fatalf("PlaceOrder returned error: %v", err)
 	}
 	if toss.calledIntent.Ticker != "AAPL" {
@@ -137,6 +137,17 @@ func TestOrderExecutionService_PlaceOrder_NormalizesTickerCase(t *testing.T) {
 	}
 	if len(executions.calls) != 1 || executions.calls[0].Ticker != "AAPL" {
 		t.Fatalf("recorded execution ticker not normalized: %+v", executions.calls)
+	}
+}
+
+func TestOrderExecutionService_PlaceOrder_BlankTicker(t *testing.T) {
+	accounts := &fakeAccountLister{accounts: []models.Account{tossAccount("TOSS", 42)}}
+	executions := &fakeExecutionRecorder{}
+	toss := &fakeTossOrderClient{}
+	svc := NewOrderExecutionService(accounts, executions, nil, toss)
+	_, err := svc.PlaceOrder(t.Context(), "TOSS", "   ", "sell", 3, "", "USD", "")
+	if err == nil || toss.calledSeq != "" || len(executions.calls) != 0 {
+		t.Fatalf("blank ticker: err=%v, broker account=%q, executions=%v", err, toss.calledSeq, executions.calls)
 	}
 }
 
@@ -286,6 +297,17 @@ func TestOrderExecutionService_PlaceOrder_PersistFailureStillReportsOutcome(t *t
 	}
 	if !strings.Contains(record.Message, "db locked") {
 		t.Errorf("record.Message = %q, want it to mention the persist failure", record.Message)
+	}
+}
+
+func TestOrderExecutionService_UnconfirmedOrderWhenAuditWriteFails(t *testing.T) {
+	accounts := &fakeAccountLister{accounts: []models.Account{tossAccount("TOSS", 42)}}
+	executions := &fakeExecutionRecorder{err: errors.New("db locked")}
+	toss := &fakeTossOrderClient{err: models.ErrOrderOutcomeUnknown}
+	svc := NewOrderExecutionService(accounts, executions, nil, toss)
+	record, err := svc.PlaceOrder(t.Context(), "TOSS", "AAPL", "sell", 3, "", "USD", "")
+	if err != nil || record.Status != "unconfirmed" || !strings.Contains(record.Message, "Toss order history before retrying") || !strings.Contains(record.Message, "db locked") {
+		t.Fatalf("expected reconciliation advice and audit warning, got %+v, %v", record, err)
 	}
 }
 

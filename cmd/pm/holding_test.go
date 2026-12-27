@@ -202,6 +202,23 @@ func TestHoldingBulk(t *testing.T) {
 		t.Fatalf("holding bulk: %v", err)
 	}
 
+	other, err := c.Accounts.Create(ctx, "Other", numeric.Zero)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h3, err := c.Holdings.Create(ctx, other.ID, stock.ID, mustDecimal(t, "3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	mixed := h1.ID.String() + ":99," + h3.ID.String() + ":88"
+	if err := runHolding(ctx, c, []string{"bulk", "-account", "ISA", "-updates", mixed}); err == nil {
+		t.Fatal("expected mixed-account batch to fail")
+	}
+	got3, err := c.Holdings.GetByID(ctx, h3.ID)
+	if err != nil || got3 == nil || !got3.Quantity.Equal(h3.Quantity.Decimal) {
+		t.Fatalf("other account holding after rejected batch = %+v, %v", got3, err)
+	}
+
 	got1, err := c.Holdings.GetByID(ctx, h1.ID)
 	if err != nil {
 		t.Fatalf("GetByID h1: %v", err)

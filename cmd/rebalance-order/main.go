@@ -88,7 +88,7 @@ func main() {
 	}
 	if !*yes {
 		fmt.Printf("[DRY RUN] account=%q id=%s ticker=%s side=%s qty=%d exchange=%s currency=%s type=%s\n(rerun with -yes to actually place this order)\n",
-			target.Name, target.ID, *ticker, *side, *qty, *exchange, *currency, order.PreviewType())
+			target.Name, target.ID, order.Ticker(), *side, *qty, *exchange, *currency, order.PreviewType())
 		return
 	}
 
