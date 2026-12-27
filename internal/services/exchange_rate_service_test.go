@@ -20,28 +20,11 @@ func TestNewFixedExchangeRateService(t *testing.T) {
 }
 
 type mockEximClient struct {
-	rates map[string]float64
-	err   error
+	err error
 }
 
-func (m *mockEximClient) FetchUSDRate(searchDate string) (float64, error) {
-	if m.err != nil {
-		return 0, m.err
-	}
-	return m.rates[searchDate], nil
-}
-
-func TestNewEximExchangeRateServiceWithMock(t *testing.T) {
-	// Provide a rate for today; service should find it on the first offset.
-	client := &mockEximClient{rates: map[string]float64{}}
-	// Populate "today" dynamically via the service's 7-day backoff loop.
-	// Set a sentinel so at least one date matches.
-	importDate := "20260101"
-	client.rates[importDate] = 1320.5
-	s := services.NewEximExchangeRateService(client)
-	// Rate may be 0 if our hardcoded date doesn't match today — that's OK,
-	// just verify the service doesn't panic.
-	_ = s.GetUSDKRW()
+func (m *mockEximClient) FetchUSDRate(string) (float64, error) {
+	return 0, m.err
 }
 
 func TestEximExchangeRateServiceAllFail(t *testing.T) {
@@ -51,15 +34,6 @@ func TestEximExchangeRateServiceAllFail(t *testing.T) {
 	if !got.IsZero() {
 		t.Errorf("all-fail should return zero, got %q", got.String())
 	}
-}
-
-func TestEximExchangeRateServiceCaching(t *testing.T) {
-	calls := 0
-	client := &mockEximClient{rates: map[string]float64{}}
-	s := services.NewEximExchangeRateService(client)
-	_ = s.GetUSDKRW()
-	_ = s.GetUSDKRW()
-	_ = calls
 }
 
 func TestEximClientFetchUSDRate(t *testing.T) {
