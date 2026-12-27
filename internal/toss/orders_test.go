@@ -394,3 +394,23 @@ func TestOrderMutationOutcomes(t *testing.T) {
 		})
 	}
 }
+
+func TestCreateOrderDoesNotReplayRedirect(t *testing.T) {
+	calls := 0
+	srv := tokenOnlyServer(t, func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls == 1 {
+			http.Redirect(w, r, "/next", http.StatusPermanentRedirect)
+			return
+		}
+		fmt.Fprint(w, `{"result":{"orderId":"second"}}`)
+	})
+	defer srv.Close()
+	c := NewClient(srv.Client(), srv.URL, "cid", "secret")
+	_, err := c.CreateOrder(t.Context(), "7", OrderCreateRequest{
+		Symbol: "ABC", Side: "BUY", OrderType: "MARKET", Quantity: "1",
+	})
+	if calls != 1 || !errors.Is(err, models.ErrOrderOutcomeUnknown) {
+		t.Fatalf("got %d requests, err %v, want one request and unknown outcome", calls, err)
+	}
+}

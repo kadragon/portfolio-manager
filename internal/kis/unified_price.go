@@ -116,18 +116,15 @@ func (c *UnifiedPriceClient) getOverseasPrice(ticker, preferredExchange string) 
 		if best == nil {
 			best = &quote
 		}
-		if quote.Name != "" {
-			best = &quote
-			break
-		}
-		if best.Price == 0 && quote.Price > 0 {
-			best = &quote
-		}
-		// Stop early only once the preferred exchange actually yields a usable price —
-		// a success-but-empty response (ticker not listed there) must fall through to
-		// the other exchanges rather than being accepted as the final answer.
-		if preferredExchange != "" && quote.Price > 0 {
-			break
+		// A name alone cannot identify a usable listing or displace a real quote.
+		if quote.Price > 0 {
+			if quote.Name != "" || preferredExchange != "" {
+				best = &quote
+				break
+			}
+			if best.Price <= 0 {
+				best = &quote
+			}
 		}
 	}
 	if best == nil {

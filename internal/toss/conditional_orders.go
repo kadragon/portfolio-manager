@@ -117,6 +117,12 @@ func ValidateConditionalOrderLegs(orderType, groupOrderType string, first Condit
 		if second != nil {
 			return fmt.Errorf("toss conditional order: type SINGLE must not set second")
 		}
+		if first.OrderSide != "BUY" && first.OrderSide != "SELL" {
+			return fmt.Errorf("toss conditional order: type SINGLE requires first.orderSide BUY or SELL")
+		}
+		if groupOrderType == "MARKET" && first.OrderPrice != "" {
+			return fmt.Errorf("toss conditional order: orderType MARKET forbids first.orderPrice")
+		}
 	case "OCO":
 		if second == nil {
 			return fmt.Errorf("toss conditional order: type OCO requires second")

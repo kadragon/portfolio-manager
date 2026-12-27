@@ -629,3 +629,23 @@ func TestFetchBuyingPowerNegativeReturnsError(t *testing.T) {
 		t.Fatalf("expected negative buying-power error, got %v", err)
 	}
 }
+
+func TestGetHoldingsRejectsIncompleteList(t *testing.T) {
+	for _, body := range []string{
+		`{"result":{}}`,
+		`{"result":{"items":null}}`,
+		`{"result":{"items":[{"symbol":"ABC","quantity":"2"},null]}}`,
+	} {
+		t.Run(body, func(t *testing.T) {
+			srv := tokenOnlyServer(t, func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprint(w, body)
+			})
+			defer srv.Close()
+			c := NewClient(srv.Client(), srv.URL, "cid", "secret")
+			got, err := c.GetHoldings(t.Context(), "7", "")
+			if err == nil || len(got.Items) != 0 {
+				t.Fatalf("got %d items, error %v, want no items and an error", len(got.Items), err)
+			}
+		})
+	}
+}

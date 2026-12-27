@@ -669,7 +669,7 @@ func TestRaiseBizError(t *testing.T) {
 func TestParseCashBalance(t *testing.T) {
 	mustParse := func(row map[string]any) string {
 		t.Helper()
-		balance, err := parseCashBalance(row)
+		balance, _, err := parseCashBalance(row)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1919,6 +1919,11 @@ func TestParseUSPriceBaseWhenLastZero(t *testing.T) {
 			want: 195.00,
 		},
 		{
+			name: "decimal zero, base has value",
+			body: `{"output":{"last":"0.0000","base":"195.00"}}`,
+			want: 195.00,
+		},
+		{
 			name: "last empty, base has value",
 			body: `{"output":{"last":"","base":"195.00"}}`,
 			want: 195.00,
@@ -1978,5 +1983,81 @@ func TestOverseasPriceClientFetchHistoricalCloseReturnsErrorOnRtCdNonZero(t *tes
 	_, err := pc.FetchHistoricalClose("NASD", "QQQ", datex.New(2024, 1, 1))
 	if err == nil {
 		t.Fatal("expected error for rt_cd=1, got nil")
+	}
+}
+
+func TestBalanceRejectsIncompleteHoldingsPage(t *testing.T) {
+	for _, last := range []string{
+		`{"rt_cd":"0"}`,
+		`{"output1":null}`,
+		`{"output1":[{"pdno":"000660","hldg_qty":"5"},null]}`,
+		`{"output1":[{}]}`,
+	} {
+		t.Run(last, func(t *testing.T) {
+			client, baseURL := makeClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("tr_cont") == "N" {
+					fmt.Fprint(w, last)
+					return
+				}
+				w.Header().Set("tr_cont", "F")
+				fmt.Fprint(w, `{"output1":[{"pdno":"005930","hldg_qty":"1"}],"ctx_area_nk100":"next","output2":[{"dnca_tot_amt":"100"}]}`)
+			}))
+			bc := &DomesticBalanceClient{Session: testSession(client, baseURL, "real", makeManager(t, "tok"))}
+			snap, err := bc.FetchAccountSnapshot("12345678", "01")
+			if err == nil || len(snap.Holdings) != 0 {
+				t.Fatalf("got partial holdings %+v, error %v", snap.Holdings, err)
+			}
+		})
+	}
+}
+
+func TestBalancePreservesCashUnlessReported(t *testing.T) {
+	for _, tc := range []struct {
+		first, last, want string
+		preserve          bool
+	}{
+		{`[]`, `[]`, "0", true},
+		{`[]`, `[{"dnca_tot_amt":""}]`, "0", true},
+		{`[{"dnca_tot_amt":"500"}]`, `[{}]`, "500", false},
+		{`[{"dnca_tot_amt":"500"}]`, `[{"dnca_tot_amt":"0"}]`, "0", false},
+	} {
+		t.Run(tc.last, func(t *testing.T) {
+			client, baseURL := makeClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("tr_cont") == "N" {
+					fmt.Fprintf(w, `{"output1":[],"output2":%s}`, tc.last)
+					return
+				}
+				w.Header().Set("tr_cont", "F")
+				fmt.Fprintf(w, `{"output1":[{"pdno":"005930","hldg_qty":"1"}],"ctx_area_nk100":"next","output2":%s}`, tc.first)
+			}))
+			bc := &DomesticBalanceClient{Session: testSession(client, baseURL, "real", makeManager(t, "tok"))}
+			snap, err := bc.FetchAccountSnapshot("12345678", "01")
+			if err != nil || snap.PreserveCashBalance != tc.preserve || snap.CashBalance.String() != tc.want {
+				t.Fatalf("cash %s, preserve %t, error %v; want %s, preserve %t", snap.CashBalance, snap.PreserveCashBalance, err, tc.want, tc.preserve)
+			}
+		})
+	}
+}
+
+func TestOverseasQuotePrefersUsablePriceOverName(t *testing.T) {
+	for _, tc := range []struct{ preferred, listed, want string }{
+		{"NASD", "NYS", "NYSE"},
+		{"", "NAS", "NASD"},
+	} {
+		t.Run(tc.listed, func(t *testing.T) {
+			client, baseURL := makeClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("EXCD") == tc.listed {
+					fmt.Fprint(w, `{"output":{"last":"42.50"}}`)
+					return
+				}
+				fmt.Fprint(w, `{"output":{"name":"Example","last":"0"}}`)
+			}))
+			session := testSession(client, baseURL, "real", makeManager(t, "tok"))
+			upc := UnifiedPriceClient{Overseas: &OverseasPriceClient{Session: session}}
+			q, err := upc.GetPrice("ABC", tc.preferred)
+			if err != nil || q.Price != 42.5 || q.Exchange != tc.want {
+				t.Fatalf("got %+v, err %v, want 42.5 on %s", q, err, tc.want)
+			}
+		})
 	}
 }

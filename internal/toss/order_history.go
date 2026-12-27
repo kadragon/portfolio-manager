@@ -132,5 +132,12 @@ func (c *Client) getClosedOrderPage(ctx context.Context, accountSeq string, para
 func (c *Client) GetOrder(ctx context.Context, accountSeq, orderID string) (Order, error) {
 	headers := map[string]string{"X-Tossinvest-Account": accountSeq}
 	path := "/api/v1/orders/" + url.PathEscape(orderID)
-	return doGet[Order](ctx, c, "toss order", path, nil, headers)
+	order, err := doGet[Order](ctx, c, "toss order", path, nil, headers)
+	if err != nil {
+		return Order{}, err
+	}
+	if order.OrderID == "" || order.OrderID != orderID {
+		return Order{}, fmt.Errorf("toss: missing or mismatched orderId in order detail")
+	}
+	return order, nil
 }

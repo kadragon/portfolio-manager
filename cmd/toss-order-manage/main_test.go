@@ -451,3 +451,51 @@ func TestRejectUnparsedConfirmation(t *testing.T) {
 		t.Fatalf("expected usage error before account lookup, got %v: %s", err, out)
 	}
 }
+
+func TestConditionalPreviewRejectsInvalidSingleLeg(t *testing.T) {
+	for _, action := range []string{"create-conditional", "modify-conditional"} {
+		for _, first := range []toss.ConditionRequest{
+			{OrderSide: "HOLD", TriggerPrice: "100"},
+			{OrderSide: "BUY", TriggerPrice: "100", OrderPrice: "99"},
+		} {
+			err := validateAction(action, "", "id", "MARKET", "1", "ABC", "SINGLE", "2030-01-01", first, nil)
+			if err == nil {
+				t.Errorf("%s accepted invalid SINGLE market leg %+v", action, first)
+			}
+		}
+	}
+}
+
+func TestRejectInvalidOrderNumbers(t *testing.T) {
+	for _, bad := range []string{"0", "-1", "oops"} {
+		if _, err := buildModifyRequest("LIMIT", "1", bad, false); err == nil {
+			t.Errorf("modify accepted price %q", bad)
+		}
+		if _, err := buildModifyRequest("MARKET", bad, "", false); err == nil {
+			t.Errorf("modify accepted quantity %q", bad)
+		}
+		for _, action := range []string{"create-conditional", "modify-conditional"} {
+			for i := range 5 {
+				values := []string{"1", "100", "99", "90", "89"}
+				values[i] = bad
+				first := toss.ConditionRequest{OrderSide: "SELL", TriggerPrice: values[1], OrderPrice: values[2]}
+				second := buildSecondLeg("SELL", values[3], values[4])
+				if err := validateAction(action, "", "id", "LIMIT", values[0], "ABC", "OCO", "2030-01-01", first, second); err == nil {
+					t.Errorf("%s accepted invalid quantity or prices %q", action, values)
+				}
+			}
+		}
+	}
+}
+
+func TestConditionalPreviewRejectsInvalidExpiration(t *testing.T) {
+	first := toss.ConditionRequest{OrderSide: "SELL", TriggerPrice: "100"}
+	for _, action := range []string{"create-conditional", "modify-conditional"} {
+		for _, date := range []string{"2030-02-29", "2030-01-01extra"} {
+			err := validateAction(action, "", "id", "MARKET", "1", "ABC", "SINGLE", date, first, nil)
+			if err == nil || !strings.Contains(err.Error(), "-expire-date") {
+				t.Errorf("%s expiry %q: got %v, want date error", action, date, err)
+			}
+		}
+	}
+}

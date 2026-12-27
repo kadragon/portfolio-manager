@@ -75,5 +75,12 @@ func (c *Client) GetConditionalOrders(ctx context.Context, accountSeq string, pa
 func (c *Client) GetConditionalOrder(ctx context.Context, accountSeq, conditionalOrderID string) (ConditionalOrderDetailResponse, error) {
 	headers := map[string]string{"X-Tossinvest-Account": accountSeq}
 	path := "/api/v1/conditional-orders/" + url.PathEscape(conditionalOrderID)
-	return doGet[ConditionalOrderDetailResponse](ctx, c, "toss conditional order", path, nil, headers)
+	order, err := doGet[ConditionalOrderDetailResponse](ctx, c, "toss conditional order", path, nil, headers)
+	if err != nil {
+		return ConditionalOrderDetailResponse{}, err
+	}
+	if order.ConditionalOrderID == "" || order.ConditionalOrderID != conditionalOrderID {
+		return ConditionalOrderDetailResponse{}, fmt.Errorf("toss: missing or mismatched conditionalOrderId in order detail")
+	}
+	return order, nil
 }

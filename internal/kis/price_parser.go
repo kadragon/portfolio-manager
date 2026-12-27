@@ -63,14 +63,17 @@ func ParseUSPrice(data []byte, symbol, exchange string) KisPriceQuote {
 	// Use "last" (real-time); fall back to "base" (previous close) when market is closed.
 	// KIS returns last="0" or absent outside trading hours; base holds the prior session close.
 	priceStr := strings.TrimSpace(output["last"])
-	if priceStr == "" || priceStr == "0" {
-		priceStr = strings.TrimSpace(output["base"])
+	price, err := strconv.ParseFloat(priceStr, 64)
+	if priceStr == "" || (err == nil && price == 0) {
+		price = parseFloat(output["base"])
+	} else if err != nil {
+		price = 0
 	}
 
 	return KisPriceQuote{
 		Symbol:   resolvedSymbol,
 		Name:     name,
-		Price:    parseFloat(priceStr),
+		Price:    price,
 		Currency: "USD",
 		Exchange: exchange,
 	}

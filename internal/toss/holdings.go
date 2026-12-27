@@ -1,6 +1,10 @@
 package toss
 
-import "context"
+import (
+	"context"
+	"fmt"
+	"strings"
+)
 
 // Price holds a value in KRW and, when applicable, its USD equivalent.
 type Price struct {
@@ -90,5 +94,19 @@ func (c *Client) GetHoldings(ctx context.Context, accountSeq, symbol string) (Ho
 		query["symbol"] = symbol
 	}
 	headers := map[string]string{"X-Tossinvest-Account": accountSeq}
-	return doGet[HoldingsOverview](ctx, c, "toss holdings", "/api/v1/holdings", query, headers)
+	overview, err := doGet[HoldingsOverview](ctx, c, "toss holdings", "/api/v1/holdings", query, headers)
+	if err != nil {
+		return HoldingsOverview{}, err
+	}
+	// An explicit empty array is a liquidated account. An incomplete list
+	// cannot be used to remove local holdings.
+	if overview.Items == nil {
+		return HoldingsOverview{}, fmt.Errorf("toss holdings: missing items array")
+	}
+	for _, item := range overview.Items {
+		if strings.TrimSpace(item.Symbol) == "" && strings.TrimSpace(item.Quantity) == "" {
+			return HoldingsOverview{}, fmt.Errorf("toss holdings: empty position in items")
+		}
+	}
+	return overview, nil
 }
