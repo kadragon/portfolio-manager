@@ -59,3 +59,10 @@ func TestRunKisOrderCashRequiresConfiguredKIS(t *testing.T) {
 		t.Fatalf("runKis order-cash error = %v; want KIS not configured", err)
 	}
 }
+
+func TestKisOrderCashRejectsNonDecimalPrice(t *testing.T) {
+	err := runKis(t.Context(), newAccountContainer(t), []string{"order-cash", "-account", "isa", "-ticker", "005930", "-price", "0x100"})
+	if err == nil || !strings.Contains(err.Error(), "-price") {
+		t.Fatalf("got %v, want -price error before account lookup", err)
+	}
+}

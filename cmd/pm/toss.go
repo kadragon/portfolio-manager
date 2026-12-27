@@ -218,7 +218,7 @@ func tossTrades(ctx context.Context, c *container.Container, args []string) erro
 	}
 	fs := flag.NewFlagSet("pm toss trades", flag.ExitOnError)
 	symbol := fs.String("symbol", "", "symbol (required)")
-	count := fs.Int("count", 0, "max trades to return (0 = server default)")
+	count := decimalIntFlag(fs, "count", 0, "max trades to return (0 = server default)")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
@@ -260,7 +260,7 @@ func tossCandles(ctx context.Context, c *container.Container, args []string) err
 	fs := flag.NewFlagSet("pm toss candles", flag.ExitOnError)
 	symbol := fs.String("symbol", "", "symbol (required)")
 	interval := fs.String("interval", "", "1m or 1d (required)")
-	count := fs.Int("count", 0, "max candles to return (0 = server default)")
+	count := decimalIntFlag(fs, "count", 0, "max candles to return (0 = server default)")
 	before := fs.String("before", "", "RFC3339 pagination cursor (omit for most recent page)")
 	// GetCandles's nil-adjusted path only exists to omit the query param and
 	// let the server default (also true) apply; always passing &value with a
@@ -367,7 +367,7 @@ func tossStockFlow(ctx context.Context, c *container.Container, kind string, arg
 	}
 	fs := flag.NewFlagSet("pm toss stock-"+kind, flag.ExitOnError)
 	symbol := fs.String("symbol", "", "KR symbol, e.g. 005930 (required)")
-	count := fs.Int("count", 0, "max records to return (0 = server default)")
+	count := decimalIntFlag(fs, "count", 0, "max records to return (0 = server default)")
 	until := fs.String("until", "", "YYYY-MM-DD pagination cursor (omit for most recent records)")
 	if err := parseFlags(fs, args); err != nil {
 		return err
@@ -471,7 +471,7 @@ func tossRankings(ctx context.Context, c *container.Container, args []string) er
 	market := fs.String("market", "", "KR or US (required)")
 	duration := fs.String("duration", "", "ranking window (required)")
 	excludeCaution := fs.Bool("exclude-caution", false, "exclude investment-caution stocks")
-	count := fs.Int("count", 0, "max results (0 = server default)")
+	count := decimalIntFlag(fs, "count", 0, "max results (0 = server default)")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
@@ -520,7 +520,7 @@ func tossIndicatorCandles(ctx context.Context, c *container.Container, args []st
 	fs := flag.NewFlagSet("pm toss indicator-candles", flag.ExitOnError)
 	symbol := fs.String("symbol", "", "indicator symbol (required)")
 	interval := fs.String("interval", "", "1m or 1d (required)")
-	count := fs.Int("count", 0, "max candles to return (0 = server default)")
+	count := decimalIntFlag(fs, "count", 0, "max candles to return (0 = server default)")
 	before := fs.String("before", "", "RFC3339 pagination cursor (omit for most recent page)")
 	if err := parseFlags(fs, args); err != nil {
 		return err
@@ -550,7 +550,7 @@ func tossInvestorTrading(ctx context.Context, c *container.Container, args []str
 	fs := flag.NewFlagSet("pm toss investor-trading", flag.ExitOnError)
 	symbol := fs.String("symbol", "", "KOSPI or KOSDAQ (required)")
 	interval := fs.String("interval", "", "1d, 1w, 1mo, or 1y (required)")
-	count := fs.Int("count", 0, "max records to return (0 = server default)")
+	count := decimalIntFlag(fs, "count", 0, "max records to return (0 = server default)")
 	until := fs.String("until", "", "YYYY-MM-DD pagination cursor (omit for most recent records)")
 	if err := parseFlags(fs, args); err != nil {
 		return err
@@ -618,7 +618,7 @@ func tossOrders(ctx context.Context, c *container.Container, args []string) erro
 	from := fs.String("from", "", "YYYY-MM-DD range start")
 	to := fs.String("to", "", "YYYY-MM-DD range end")
 	cursor := fs.String("cursor", "", "pagination cursor")
-	limit := fs.Int("limit", 0, "max results (0 = server default)")
+	limit := decimalIntFlag(fs, "limit", 0, "max results (0 = server default)")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
@@ -678,7 +678,7 @@ func tossConditionalOrders(ctx context.Context, c *container.Container, args []s
 	status := fs.String("status", "", "OPEN or CLOSED (required)")
 	symbol := fs.String("symbol", "", "filter to a single symbol")
 	cursor := fs.String("cursor", "", "pagination cursor")
-	limit := fs.Int("limit", 0, "max results (0 = server default)")
+	limit := decimalIntFlag(fs, "limit", 0, "max results (0 = server default)")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}

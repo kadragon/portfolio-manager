@@ -64,19 +64,20 @@ type snapshotOutput struct {
 // layer (Golden Principle #1).
 func runSnapshot(ctx context.Context, c *container.Container, args []string) error {
 	fs := flag.NewFlagSet("pm snapshot", flag.ExitOnError)
-	fx := fs.Float64("fx", 0, "USD/KRW rate (required)")
-	staleDays := fs.Int("stale-days", 7, "warn when the latest price is older than this many days")
+	fxRaw := fs.String("fx", "0", "USD/KRW rate (required)")
+	staleDays := decimalIntFlag(fs, "stale-days", 7, "warn when the latest price is older than this many days")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
-	if err := validateFiniteFlag("fx", *fx); err != nil {
+	fx, err := parseDecimalFloat("fx", *fxRaw)
+	if err != nil {
 		return err
 	}
-	if *fx <= 0 {
+	if fx <= 0 {
 		return fmt.Errorf("-fx is required and must be positive")
 	}
 
-	out, err := buildSnapshot(ctx, c, *fx, *staleDays)
+	out, err := buildSnapshot(ctx, c, fx, *staleDays)
 	if err != nil {
 		return err
 	}

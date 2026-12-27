@@ -69,7 +69,7 @@ func TestGroupAdd(t *testing.T) {
 	ctx := context.Background()
 	c := newGroupContainer(t)
 
-	if err := runGroup(ctx, c, []string{"add", "-name", "가치주", "-target", "25.0"}); err != nil {
+	if err := runGroup(ctx, c, []string{"add", "-name", "가치주", "-target", "0025.75"}); err != nil {
 		t.Fatalf("group add: %v", err)
 	}
 	groups, err := c.Groups.ListAll(ctx)
@@ -79,7 +79,7 @@ func TestGroupAdd(t *testing.T) {
 	if len(groups) != 1 {
 		t.Fatalf("expected 1 group, got %d", len(groups))
 	}
-	if groups[0].Name != "가치주" || groups[0].TargetPercentage != 25.0 {
+	if groups[0].Name != "가치주" || groups[0].TargetPercentage != 25.75 {
 		t.Fatalf("unexpected group: %+v", groups[0])
 	}
 }
@@ -178,14 +178,14 @@ func TestGroupDeleteUnknownID(t *testing.T) {
 	}
 }
 
-func TestGroupNonFiniteTarget(t *testing.T) {
+func TestGroupInvalidTarget(t *testing.T) {
 	ctx := t.Context()
 	c := newGroupContainer(t)
 	g, err := c.Groups.Create(ctx, "original", 25)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, value := range []string{"NaN", "+Inf", "-Inf"} {
+	for _, value := range []string{"NaN", "+Inf", "-Inf", "0x1.8p+4", "1_000"} {
 		for _, args := range [][]string{
 			{"add", "-name", "extra", "-target", value},
 			{"update", "-id", g.ID.String(), "-name", "changed", "-target", value},

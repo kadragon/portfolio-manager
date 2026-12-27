@@ -44,25 +44,29 @@ func TestTossTaxHarvest(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		name string
-		args []string
-		want string
+		name          string
+		headroom      string
+		args          []string
+		wantTolerance string
+		wantKRW       int64
+		wantUnused    string
 	}{
-		{"default", nil, "0.01"},
-		{"strict", []string{"-history-tolerance", "0"}, "0"},
-		{"custom", []string{"-history-tolerance", "0.001"}, "0.001"},
+		{"default", "2119802", nil, "0.01", 2119802, "524241.55529593"},
+		{"padded", "02000000", nil, "0.01", 2000000, "404439.55529593"},
+		{"strict", "2119802", []string{"-history-tolerance", "0"}, "0", 2119802, "524241.55529593"},
+		{"custom", "02119802", []string{"-history-tolerance", "0.001"}, "0.001", 2119802, "524241.55529593"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			output := captureDashboardOutput(t, func() error {
-				args := []string{"tax-harvest", "-account", "TOSS", "-headroom-krw", "2119802", "-quantity-decimals", "3"}
+				args := []string{"tax-harvest", "-account", "TOSS", "-headroom-krw", tc.headroom, "-quantity-decimals", "03"}
 				return runToss(ctx, c, append(args, tc.args...))
 			})
 			var report services.HarvestReport
 			if err := json.Unmarshal(output, &report); err != nil {
 				t.Fatal(err)
 			}
-			if report.Account != "TOSS" || report.HeadroomKRW != 2119802 || report.QuantityDecimals != 3 ||
-				report.HistoryTolerance.String() != tc.want || report.USDKRW.String() != "1324.62" ||
+			if report.Account != "TOSS" || report.HeadroomKRW != tc.wantKRW || report.QuantityDecimals != 3 ||
+				report.HistoryTolerance.String() != tc.wantTolerance || report.USDKRW.String() != "1324.62" ||
 				report.RecommendedMethod != "toss_average" || !strings.Contains(report.EstimateNotice, "may diverge") ||
 				!strings.Contains(report.EstimateNotice, "Actual settlement gains") || len(report.Symbols) != 1 ||
 				!strings.Contains(string(output), `"toss_average":`) {
@@ -78,7 +82,7 @@ func TestTossTaxHarvest(t *testing.T) {
 			estimate := pos.TossAverage
 			if estimate.Quantity.String() != "4.4" || estimate.NetProceedsUSD.String() != "2926.854216" ||
 				estimate.CostBasisKRW.String() != "2281409.18689385" || estimate.GainKRW.String() != "1595560.44470407" ||
-				estimate.UnusedHeadroomKRW.String() != "524241.55529593" {
+				estimate.UnusedHeadroomKRW.String() != tc.wantUnused {
 				t.Fatalf("unexpected QQQ estimate: %+v", estimate)
 			}
 		})
@@ -99,6 +103,16 @@ func TestTossTaxHarvestInput(t *testing.T) {
 		if err := runToss(context.Background(), c, append([]string{"tax-harvest"}, args...)); err == nil || !strings.Contains(err.Error(), "positive -headroom") {
 			t.Errorf("args %v: got %v, want validation error", args, err)
 		}
+	}
+	for _, raw := range []string{"0", "000", "0x10", "0o10", "0b10", "1_000", "1.5", "1e3", "9223372036854775808"} {
+		args := []string{"tax-harvest", "-account", "TOSS", "-headroom-krw", raw}
+		if err := runToss(t.Context(), c, args); err == nil || !strings.Contains(err.Error(), "headroom-krw") {
+			t.Errorf("headroom %q: got %v, want -headroom-krw error", raw, err)
+		}
+	}
+	args := []string{"tax-harvest", "-account", "TOSS", "-headroom-krw", "1", "-quantity-decimals", "0x3"}
+	if err := runToss(t.Context(), c, args); err == nil || !strings.Contains(err.Error(), "quantity-decimals") {
+		t.Errorf("got %v, want decimal precision error", err)
 	}
 	for _, tolerance := range []string{"-0.001", "NaN", "Inf", "1e2147483647"} {
 		args := []string{"tax-harvest", "-account", "TOSS", "-headroom-krw", "1", "-history-tolerance", tolerance}

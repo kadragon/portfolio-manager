@@ -5,6 +5,8 @@ import (
 	"flag"
 	"fmt"
 	"math"
+	"reflect"
+	"strconv"
 	"strings"
 
 	"github.com/kadragon/portfolio-manager/internal/container"
@@ -111,9 +113,33 @@ func deleteByID[T any](
 	return printJSON(map[string]string{"status": "deleted", "id": id.String()})
 }
 
-func validateFiniteFlag(name string, value float64) error {
-	if math.IsNaN(value) || math.IsInf(value, 0) {
-		return fmt.Errorf("-%s must be a finite number", name)
+// The built-in integer flags infer the base, so 010 means 8 and 09 fails.
+type decimalInt[T int | int64] struct {
+	value T
+}
+
+func decimalIntFlag[T int | int64](fs *flag.FlagSet, name string, def T, usage string) *T {
+	v := &decimalInt[T]{value: def}
+	fs.Var(v, name, usage)
+	return &v.value
+}
+
+func (v *decimalInt[T]) String() string { return strconv.FormatInt(int64(v.value), 10) }
+
+func (v *decimalInt[T]) Set(raw string) error {
+	n, err := strconv.ParseInt(raw, 10, reflect.TypeFor[T]().Bits())
+	if err != nil {
+		return fmt.Errorf("expected a base-10 integer: %w", err)
 	}
+	v.value = T(n)
 	return nil
+}
+
+func parseDecimalFloat(name, raw string) (float64, error) {
+	// ParseFloat also accepts hexadecimal floats and Go digit separators.
+	value, err := strconv.ParseFloat(raw, 64)
+	if err != nil || strings.ContainsAny(raw, "xX_") || math.IsNaN(value) || math.IsInf(value, 0) {
+		return 0, fmt.Errorf("-%s must be a finite decimal number", name)
+	}
+	return value, nil
 }

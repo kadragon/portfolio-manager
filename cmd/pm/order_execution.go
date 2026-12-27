@@ -45,7 +45,7 @@ func runOrderExecution(ctx context.Context, c *container.Container, args []strin
 
 func orderExecutionList(ctx context.Context, c *container.Container, args []string) error {
 	fs := flag.NewFlagSet("pm order-execution list", flag.ExitOnError)
-	limit := fs.Int("limit", 20, "maximum rows to return")
+	limit := decimalIntFlag(fs, "limit", 20, "maximum rows to return")
 	ticker := fs.String("ticker", "", "exact ticker filter")
 	status := fs.String("status", "", "exact status filter")
 	if err := parseFlags(fs, args); err != nil {

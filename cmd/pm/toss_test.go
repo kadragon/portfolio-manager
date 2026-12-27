@@ -199,7 +199,7 @@ func TestTossStockFlowSeries(t *testing.T) {
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte(`{"result":{"nextUntil":null,"records":[]}}`))
 		})
-		if err := runToss(ctx, c, []string{"stock-" + kind, "-symbol", "005930", "-count", "20", "-until", "2026-10-16"}); err != nil {
+		if err := runToss(ctx, c, []string{"stock-" + kind, "-symbol", "005930", "-count", "020", "-until", "2026-10-16"}); err != nil {
 			t.Fatalf("toss stock-%s: %v", kind, err)
 		}
 	}
