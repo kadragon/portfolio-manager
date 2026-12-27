@@ -8,6 +8,7 @@ import (
 
 	"github.com/kadragon/portfolio-manager/internal/container"
 	"github.com/kadragon/portfolio-manager/internal/kis"
+	"github.com/kadragon/portfolio-manager/internal/numeric"
 )
 
 // runKis dispatches "pm kis <verb>" subcommands (KIS-linked accounts only).
@@ -54,8 +55,13 @@ func kisOrderCash(ctx context.Context, c *container.Container, args []string) er
 	// -price sizes a 지정가 max-buy quantity for a specific ticker; without a
 	// ticker the PDNO is blank, so a 지정가 (ORD_DVSN 00) inquire-psbl-order is a
 	// malformed request. Reject it up front, before touching KIS.
-	if unpr != "" && pdno == "" {
-		return fmt.Errorf("-price requires -ticker (a limit price only sizes a max-buy quantity for a specific ticker)")
+	if unpr != "" {
+		if pdno == "" {
+			return fmt.Errorf("-price requires -ticker (a limit price only sizes a max-buy quantity for a specific ticker)")
+		}
+		if _, err := numeric.FromString(unpr); err != nil {
+			return fmt.Errorf("invalid -price: %w", err)
+		}
 	}
 
 	acct, err := resolveAccountRef(ctx, c, *account)

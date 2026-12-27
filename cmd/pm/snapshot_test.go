@@ -443,9 +443,9 @@ func TestBuildSnapshotIgnoresFutureDatedPrice(t *testing.T) {
 	}
 }
 
-func TestSnapshotNonFiniteFX(t *testing.T) {
+func TestSnapshotInvalidFX(t *testing.T) {
 	c := newSnapshotContainer(t)
-	for _, value := range []string{"NaN", "+Inf", "-Inf"} {
+	for _, value := range []string{"NaN", "+Inf", "-Inf", "0x1.8p+4", "1_000"} {
 		err := runSnapshot(t.Context(), c, []string{"-fx", value})
 		if err == nil || !strings.Contains(err.Error(), "-fx") {
 			t.Errorf("snapshot -fx %s: got %v, want -fx error", value, err)

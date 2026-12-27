@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"strings"
@@ -12,12 +13,15 @@ import (
 )
 
 func tossTaxHarvest(ctx context.Context, c *container.Container, args []string) error {
-	fs := flag.NewFlagSet("pm toss tax-harvest", flag.ExitOnError)
+	fs := flag.NewFlagSet("pm toss tax-harvest", flag.ContinueOnError)
 	account := fs.String("account", "", "Toss-linked account name or UUID (required)")
-	headroom := fs.Int64("headroom-krw", 0, "remaining gain headroom in whole KRW (required); actual settlement gain may exceed the estimate")
-	precision := fs.Int("quantity-decimals", 0, "decimal places for estimated share quantities (0–6)")
+	headroom := decimalIntFlag[int64](fs, "headroom-krw", 0, "remaining gain headroom in whole KRW (required); actual settlement gain may exceed the estimate")
+	precision := decimalIntFlag(fs, "quantity-decimals", 0, "decimal places for estimated share quantities (0–6)")
 	tolerance := fs.String("history-tolerance", "0.01", "maximum unexplained excess holding in shares (0 requires an exact match)")
 	if err := parseFlags(fs, args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
 		return err
 	}
 	if strings.TrimSpace(*account) == "" || *headroom <= 0 || *precision < 0 || *precision > 6 {

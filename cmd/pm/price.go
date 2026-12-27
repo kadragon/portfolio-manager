@@ -184,7 +184,7 @@ func priceList(ctx context.Context, c *container.Container, args []string) error
 	ticker := fs.String("ticker", "", "stock ticker (required)")
 	from := fs.String("from", "", "start date YYYY-MM-DD (default: earliest cached)")
 	to := fs.String("to", "", "end date YYYY-MM-DD (default: today)")
-	limit := fs.Int64("limit", 30, "max rows to return, newest first")
+	limit := decimalIntFlag[int64](fs, "limit", 30, "max rows to return, newest first")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}

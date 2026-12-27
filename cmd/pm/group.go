@@ -50,17 +50,18 @@ func groupList(ctx context.Context, c *container.Container) error {
 func groupAdd(ctx context.Context, c *container.Container, args []string) error {
 	fs := flag.NewFlagSet("pm group add", flag.ExitOnError)
 	name := fs.String("name", "", "group name (required)")
-	target := fs.Float64("target", 0, "target percentage (required)")
+	targetRaw := fs.String("target", "0", "target percentage (required)")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
 	if strings.TrimSpace(*name) == "" {
 		return fmt.Errorf("-name is required")
 	}
-	if err := validateFiniteFlag("target", *target); err != nil {
+	target, err := parseDecimalFloat("target", *targetRaw)
+	if err != nil {
 		return err
 	}
-	group, err := c.Groups.Create(ctx, *name, *target)
+	group, err := c.Groups.Create(ctx, *name, target)
 	if err != nil {
 		return fmt.Errorf("create group: %w", err)
 	}
@@ -73,7 +74,7 @@ func groupUpdate(ctx context.Context, c *container.Container, args []string) err
 	fs := flag.NewFlagSet("pm group update", flag.ExitOnError)
 	idRaw := fs.String("id", "", "group id (required)")
 	name := fs.String("name", "", "new name")
-	target := fs.Float64("target", 0, "new target percentage")
+	targetRaw := fs.String("target", "0", "new target percentage")
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
@@ -92,10 +93,11 @@ func groupUpdate(ctx context.Context, c *container.Container, args []string) err
 	}
 	var targetPtr *float64
 	if seen["target"] {
-		if err := validateFiniteFlag("target", *target); err != nil {
+		target, err := parseDecimalFloat("target", *targetRaw)
+		if err != nil {
 			return err
 		}
-		targetPtr = target
+		targetPtr = &target
 	}
 
 	updated, err := c.Groups.Update(ctx, id, namePtr, targetPtr)
