@@ -90,7 +90,8 @@ def main() -> None:
     # Denominator includes post-trade cash — SKILL.md computes weight_pct against
     # total portfolio value including cash, not holdings only.
     pre_total = sum(D(g["pre_value_krw"]) for g in groups)
-    trade_total = sum(D(g["trade_krw"]) for g in groups)
+    trades = [D(g["trade_krw"]) for g in groups]
+    trade_total = sum(trades)
     post_total = pre_total + trade_total + post_cash_total
     if post_total > 0:
         for g in groups:
@@ -112,6 +113,13 @@ def main() -> None:
             f"account-level net trade {account_delta} != group-level net trade {trade_total} "
             "— a trade was double-counted or dropped"
         )
+
+    # With equal net totals, covering all net buys also covers all net sells.
+    # Account buys may be higher when trades within one group cancel out.
+    group_buys = sum(trade for trade in trades if trade > 0)
+    account_buys = sum(D(a["buys_krw"]) for a in accounts)
+    if group_buys > account_buys:
+        failures.append(f"group net buys {group_buys} exceed account buys {account_buys}")
 
     if failures:
         print("FAIL")

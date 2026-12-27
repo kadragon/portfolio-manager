@@ -137,6 +137,27 @@ class VerifyPlanTest(unittest.TestCase):
         self.assertIn("account-level net trade", out)
         self.assertIn("!= group-level net trade", out)
 
+    def test_net_zero_cannot_hide_unfunded_group_trades(self):
+        plan = {
+            "accounts": [
+                {"name": "ISA", "pre_value_krw": 100000, "cash_krw": 0,
+                 "buys_krw": 1000, "sells_krw": 1000},
+            ],
+            "groups": [
+                {"name": "A", "pre_value_krw": 60000, "trade_krw": -10000,
+                 "effective_target_pct": 50, "band_pct": 1},
+                {"name": "B", "pre_value_krw": 40000, "trade_krw": 10000,
+                 "effective_target_pct": 50, "band_pct": 1},
+            ],
+        }
+        code, out, _ = run(plan)
+        self.assertEqual(code, 1)
+        self.assertIn("group net buys 10000 exceed account buys 1000", out)
+
+        # Opposing trades within a group can legitimately net out.
+        plan["accounts"][0].update(buys_krw=12000, sells_krw=12000)
+        self.assertEqual(run(plan)[0], 0)
+
     def test_missing_arrays_exits_nonzero(self):
         code, _, _ = run({"accounts": [], "groups": []})
         self.assertNotEqual(code, 0)
