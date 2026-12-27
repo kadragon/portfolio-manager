@@ -155,3 +155,45 @@ func TestForeignKeysEnforced(t *testing.T) {
 		t.Fatal("expected foreign key violation, got nil")
 	}
 }
+
+// A deferred read transaction in WAL mode cannot upgrade its snapshot after a
+// different writer commits, even with busy_timeout set.
+func TestWriteTransactionReservesWriterBeforeReading(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "cash.db")
+	first, _, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	second, _, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer second.Close()
+	if _, err := second.ExecContext(ctx, "PRAGMA busy_timeout = 0"); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := first.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	var count int
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM deposits").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	const add = `INSERT INTO deposits(id,amount,deposit_date,created_at,updated_at) VALUES(?, 100, ?, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
+	if _, err := second.ExecContext(ctx, add, uuidx.New(), "2026-01-01"); err == nil {
+		t.Error("another writer committed between the transaction's read and write")
+	}
+	if _, err := tx.ExecContext(ctx, add, uuidx.New(), "2026-01-02"); err != nil {
+		t.Fatalf("write after reading deposits: %v", err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := second.ExecContext(ctx, add, uuidx.New(), "2026-01-01"); err != nil {
+		t.Fatalf("competing write after commit: %v", err)
+	}
+}
