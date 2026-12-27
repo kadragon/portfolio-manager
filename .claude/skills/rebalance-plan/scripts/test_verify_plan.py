@@ -210,6 +210,24 @@ class VerifyPlanTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("[account:ISA] sells 10000 exceed", out)
 
+    def test_full_exit_with_individually_rounded_holdings(self):
+        # Two holdings at 100.6 each round to 101 each, but 201 as a group.
+        code, out, _ = run({
+            "accounts": [
+                {"name": "ISA", "pre_value_krw": 101, "cash_krw": 0,
+                 "buys_krw": 101, "sells_krw": 101},
+                {"name": "TOSS", "pre_value_krw": 101, "cash_krw": 0,
+                 "buys_krw": 101, "sells_krw": 101},
+            ],
+            "groups": [
+                {"name": "A", "pre_value_krw": 201, "trade_krw": -202,
+                 "effective_target_pct": 0, "band_pct": 1},
+                {"name": "B", "pre_value_krw": 0, "trade_krw": 202,
+                 "effective_target_pct": 100, "band_pct": 1},
+            ],
+        })
+        self.assertEqual(code, 0, out)
+
     def test_missing_arrays_exits_nonzero(self):
         code, _, _ = run({"accounts": [], "groups": []})
         self.assertNotEqual(code, 0)

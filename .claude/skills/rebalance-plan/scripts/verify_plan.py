@@ -17,6 +17,9 @@ Input: JSON on stdin or --file, shaped as:
   ]
 }
 
+For account and group pre_value_krw, sum the snapshot holdings' value_krw
+on the same per-holding basis as the sale lines. The separately rounded
+snapshot group total can differ by several won when many holdings are sold.
 trade_krw is net (buy positive, sell negative) at the group level.
 effective_target_pct / band_pct: use the interim target and its band if
 the group is mid §Transition Schedule — see SKILL.md step 2.
@@ -101,8 +104,12 @@ def main() -> None:
     trade_total = sum(trades)
     post_total = pre_total + trade_total + post_cash_total
     for g, trade in zip(groups, trades):
-        post_value = D(g["pre_value_krw"]) + trade
-        if post_value < 0:
+        pre_value = D(g["pre_value_krw"])
+        post_value = pre_value + trade
+        # A separately rounded snapshot group can be one won below the
+        # summed sale lines. Keep the original amounts for all other checks.
+        rounded_exit = pre_value > 0 and post_value == -1
+        if post_value < 0 and not rounded_exit:
             failures.append(f"[group:{g['name']}] negative post-trade value {post_value}")
         elif post_total > 0:
             post_pct = post_value / post_total * D(100)
