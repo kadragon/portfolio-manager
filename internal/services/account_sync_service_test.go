@@ -733,3 +733,91 @@ func TestSyncAccount_RepeatedPositions(t *testing.T) {
 		t.Fatalf("expected one holding with quantity 3, got %v", hlds.created)
 	}
 }
+
+func TestSyncAccountRollsBackHoldingsOnCashFailure(t *testing.T) {
+	c := newPortfolioContainer(t)
+	ctx := t.Context()
+	account, err := c.Accounts.Create(ctx, "sync", numeric.FromInt(100))
+	if err != nil {
+		t.Fatal(err)
+	}
+	group, err := c.Groups.Create(ctx, "fund", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stock, err := c.Stocks.Create(ctx, "OLD", group.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, err := c.Holdings.Create(ctx, account.ID, stock.ID, numeric.FromInt(5))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.DB.ExecContext(ctx, `CREATE TRIGGER reject_cash BEFORE UPDATE OF cash_balance ON accounts
+		BEGIN SELECT RAISE(ABORT, 'cash write failed'); END`); err != nil {
+		t.Fatal(err)
+	}
+	client := &mockBalanceClient{snapshot: models.KisAccountSnapshot{
+		CashBalance: numeric.FromInt(200),
+		Holdings:    []models.KisHoldingPosition{{Ticker: "NEW", Quantity: numeric.FromInt(3)}},
+	}}
+	svc := services.NewKisAccountSyncService(c.Accounts, c.Holdings, c.Stocks, c.Groups, client, "")
+	if _, err := svc.SyncAccount(ctx, account, "", "", false); err == nil || !strings.Contains(err.Error(), "cash write failed") {
+		t.Fatalf("expected cash failure, got %v", err)
+	}
+	got, err := c.Holdings.ListByAccount(ctx, account.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].ID != old.ID || !got[0].Quantity.Equal(old.Quantity.Decimal) {
+		t.Fatalf("failed sync replaced original holding %s with %+v", old.ID, got)
+	}
+
+	if _, err := c.DB.ExecContext(ctx, "DROP TRIGGER reject_cash"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SyncAccount(ctx, account, "", "", false); err != nil {
+		t.Fatal(err)
+	}
+	got, err = c.Holdings.ListByAccount(ctx, account.ID)
+	if err != nil || len(got) != 1 || got[0].StockID == stock.ID || got[0].Quantity.String() != "3" {
+		t.Fatalf("holdings after retry = %+v, err = %v", got, err)
+	}
+	updated, err := c.Accounts.GetByID(ctx, account.ID)
+	if err != nil || updated == nil || updated.CashBalance.String() != "200" {
+		t.Fatalf("account after retry = %+v, err = %v", updated, err)
+	}
+}
+
+func TestSyncAccountRejectsSnapshotAfterAccountChange(t *testing.T) {
+	c := newPortfolioContainer(t)
+	ctx := t.Context()
+	before, err := c.Accounts.Create(ctx, "original", numeric.FromInt(100))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seq := int64(1)
+	before.TossAccountSeq = &seq
+	before, err = c.Accounts.Update(ctx, before)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Another command relinks the account while the first broker request is pending.
+	changed := before
+	other := int64(2)
+	changed.TossAccountSeq = &other
+	changed.Name = "replacement"
+	if _, err := c.Accounts.Update(ctx, changed); err != nil {
+		t.Fatal(err)
+	}
+	client := &mockBalanceClient{snapshot: models.KisAccountSnapshot{CashBalance: numeric.FromInt(500)}}
+	svc := services.NewKisAccountSyncService(c.Accounts, c.Holdings, c.Stocks, c.Groups, client, "")
+	if _, err := svc.SyncAccount(ctx, before, "1", "", false); err == nil {
+		t.Error("accepted snapshot for the old account")
+	}
+	got, err := c.Accounts.GetByID(ctx, before.ID)
+	if err != nil || got == nil || got.Name != changed.Name || got.CashBalance.String() != "100" {
+		t.Fatalf("stale snapshot overwrote replacement account: %+v, %v", got, err)
+	}
+}

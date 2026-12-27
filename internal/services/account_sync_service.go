@@ -11,6 +11,7 @@ import (
 
 	"github.com/kadragon/portfolio-manager/internal/models"
 	"github.com/kadragon/portfolio-manager/internal/numeric"
+	"github.com/kadragon/portfolio-manager/internal/repositories"
 	"github.com/kadragon/portfolio-manager/internal/stockformat"
 	"github.com/kadragon/portfolio-manager/internal/uuidx"
 )
@@ -138,21 +139,6 @@ func (s *KisAccountSyncService) SyncAccount(
 		return models.KisAccountSyncResult{}, err
 	}
 
-	existingHoldings, err := s.holdings.ListByAccount(ctx, account.ID)
-	if err != nil {
-		return models.KisAccountSyncResult{}, err
-	}
-
-	if len(snapshot.Holdings) == 0 && len(existingHoldings) > 0 && !allowEmptySnapshot {
-		s.logEvent(baseEvent, map[string]any{
-			"event":                  "sync_guard_empty_snapshot",
-			"existing_holding_count": len(existingHoldings),
-		})
-		return models.KisAccountSyncResult{}, &KisEmptySnapshotError{
-			msg: "브로커 스냅샷이 비어 있어 기존 보유 내역을 보호합니다. 실제로 전량 매도된 경우 allow_empty_snapshot=True로 재실행하세요.",
-		}
-	}
-
 	allStocks, err := s.stocks.ListAll(ctx)
 	if err != nil {
 		return models.KisAccountSyncResult{}, err
@@ -242,6 +228,41 @@ func (s *KisAccountSyncService) SyncAccount(
 		targetOrder[i].quantity = targetQty[targetOrder[i].stockID]
 	}
 
+	// Fetch and classify before opening a transaction. Read the holdings
+	// inside it so a concurrent sync cannot insert the same position twice.
+	holdings, accounts := s.holdings, s.accounts
+	var tx *repositories.AccountSyncTx
+	if repo, ok := holdings.(*repositories.HoldingRepository); ok {
+		tx, err = repo.BeginAccountSync(ctx)
+		if err != nil {
+			return models.KisAccountSyncResult{}, err
+		}
+		defer tx.Rollback()
+		current, err := tx.Accounts.GetByID(ctx, account.ID)
+		if err != nil {
+			return models.KisAccountSyncResult{}, err
+		}
+		if current == nil || !current.UpdatedAt.Equal(account.UpdatedAt) {
+			return models.KisAccountSyncResult{}, errors.New("account changed while fetching balances; retry sync")
+		}
+		holdings, accounts = tx.Holdings, tx.Accounts
+	}
+
+	existingHoldings, err := holdings.ListByAccount(ctx, account.ID)
+	if err != nil {
+		return models.KisAccountSyncResult{}, err
+	}
+
+	if len(snapshot.Holdings) == 0 && len(existingHoldings) > 0 && !allowEmptySnapshot {
+		s.logEvent(baseEvent, map[string]any{
+			"event":                  "sync_guard_empty_snapshot",
+			"existing_holding_count": len(existingHoldings),
+		})
+		return models.KisAccountSyncResult{}, &KisEmptySnapshotError{
+			msg: "브로커 스냅샷이 비어 있어 기존 보유 내역을 보호합니다. 실제로 전량 매도된 경우 allow_empty_snapshot=True로 재실행하세요.",
+		}
+	}
+
 	existingByStockID := make(map[uuidx.UUID][]models.Holding)
 	for _, h := range existingHoldings {
 		existingByStockID[h.StockID] = append(existingByStockID[h.StockID], h)
@@ -249,7 +270,7 @@ func (s *KisAccountSyncService) SyncAccount(
 
 	var holdingChanges []models.HoldingSyncDetail
 	deleteHolding := func(ticker string, h models.Holding) error {
-		if err := s.holdings.Delete(ctx, h.ID); err != nil {
+		if err := holdings.Delete(ctx, h.ID); err != nil {
 			return err
 		}
 		holdingChanges = append(holdingChanges, models.HoldingSyncDetail{
@@ -264,7 +285,7 @@ func (s *KisAccountSyncService) SyncAccount(
 	for _, te := range targetOrder {
 		existing := existingByStockID[te.stockID]
 		if len(existing) == 0 {
-			if _, err := s.holdings.Create(ctx, account.ID, te.stockID, te.quantity); err != nil {
+			if _, err := holdings.Create(ctx, account.ID, te.stockID, te.quantity); err != nil {
 				return models.KisAccountSyncResult{}, err
 			}
 			newQ := te.quantity
@@ -285,7 +306,7 @@ func (s *KisAccountSyncService) SyncAccount(
 				OldQuantity: &oldQ,
 				NewQuantity: &newQ,
 			})
-			if _, err := s.holdings.Update(ctx, primary.ID, te.quantity); err != nil {
+			if _, err := holdings.Update(ctx, primary.ID, te.quantity); err != nil {
 				return models.KisAccountSyncResult{}, err
 			}
 		}
@@ -338,7 +359,7 @@ func (s *KisAccountSyncService) SyncAccount(
 			usd := numeric.Zero
 			cashBalanceUSD = &usd
 		}
-		if _, err := s.accounts.UpdateCashBalances(
+		if _, err := accounts.UpdateCashBalances(
 			ctx,
 			account.ID,
 			account.Name,
@@ -360,6 +381,12 @@ func (s *KisAccountSyncService) SyncAccount(
 		HoldingCount:      len(targetQty),
 		CreatedStockCount: createdStockCount,
 		HoldingChanges:    holdingChanges,
+	}
+
+	if tx != nil {
+		if err := tx.Commit(); err != nil {
+			return models.KisAccountSyncResult{}, err
+		}
 	}
 
 	changesLog := make([]map[string]any, len(holdingChanges))

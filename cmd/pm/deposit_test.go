@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/kadragon/portfolio-manager/internal/container"
 	"github.com/kadragon/portfolio-manager/internal/db"
@@ -253,5 +255,46 @@ func TestDepositUnknownVerb(t *testing.T) {
 	c := newDepositContainer(t)
 	if err := runDeposit(context.Background(), c, []string{"frobnicate"}); err == nil {
 		t.Error("unknown verb should error")
+	}
+}
+
+func TestDepositAddConcurrentSameDate(t *testing.T) {
+	c := newDepositContainer(t)
+	ctx := t.Context()
+	args := []string{"add", "-amount", "10", "-date", "2026-01-15", "-note", "part"}
+	if err := runDeposit(ctx, c, args); err != nil {
+		t.Fatal(err)
+	}
+
+	// Queue additions behind the single connection so separate reads and
+	// writes would all operate on the same starting balance.
+	conn, err := c.DB.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const n = 8
+	startWaits := c.DB.Stats().WaitCount
+	done := make(chan error, n)
+	for range n {
+		go func() { done <- runDeposit(ctx, c, args) }()
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for c.DB.Stats().WaitCount < startWaits+n && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for range n {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	rows, err := c.Deposits.ListAll(ctx)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("rows = %v, err = %v", rows, err)
+	}
+	if rows[0].Amount.String() != "90" || strings.Count(rows[0].Note.String, "part") != n+1 {
+		t.Fatalf("lost same-date additions: amount = %v, note = %q", rows[0].Amount, rows[0].Note.String)
 	}
 }

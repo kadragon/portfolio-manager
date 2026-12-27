@@ -124,7 +124,7 @@ func (s *PriceService) GetStockChangeRates(ctx context.Context, ticker string, p
 		return nil
 	}
 
-	currentPrice, _, _ := s.GetStockPrice(ctx, ticker)
+	currentPrice, currency, _ := s.GetStockPrice(ctx, ticker)
 	if currentPrice.IsZero() {
 		return nil
 	}
@@ -142,7 +142,7 @@ func (s *PriceService) GetStockChangeRates(ctx context.Context, ticker string, p
 		// scanned date is not at KST midnight.
 		oldest := datex.FromTime(target.Add(-benchmarkDepositLookback))
 		cached := s.getOnOrBefore(ctx, ticker, targetDate)
-		if cached == nil || cached.PriceDate.ISO() < oldest.ISO() {
+		if cached == nil || cached.Currency != currency || cached.PriceDate.ISO() < oldest.ISO() {
 			// No close near the target — omit the key rather than report a
 			// misleading 0, which callers cannot tell from a flat return.
 			continue
@@ -163,12 +163,12 @@ func (s *PriceService) GetStockChangeSince(ctx context.Context, ticker string, s
 	if startDate.Time.IsZero() {
 		return nil
 	}
-	currentPrice, _, _ := s.GetStockPrice(ctx, ticker)
+	currentPrice, currency, _ := s.GetStockPrice(ctx, ticker)
 	if currentPrice.IsZero() {
 		return nil
 	}
 	start := s.getOnOrBefore(ctx, ticker, startDate)
-	if start == nil || staleBenchmarkPrice(start.PriceDate, startDate) {
+	if start == nil || start.Currency != currency || staleBenchmarkPrice(start.PriceDate, startDate) {
 		return nil
 	}
 	rate := numeric.Wrap(

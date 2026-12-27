@@ -141,9 +141,10 @@ func projectRoot() (string, error) {
 	}
 }
 
-// dsn builds a modernc.org/sqlite DSN with WAL and foreign keys enabled.
+// Reserve the writer at BeginTx so read-modify-write operations can wait
+// under busy_timeout instead of failing to upgrade a stale WAL snapshot.
 func dsn(path string) string {
-	return "file:" + path + "?_pragma=journal_mode(wal)&_pragma=foreign_keys(1)&_pragma=busy_timeout(10000)"
+	return "file:" + path + "?_txlock=immediate&_pragma=journal_mode(wal)&_pragma=foreign_keys(1)&_pragma=busy_timeout(10000)"
 }
 
 func readOnlyDSN(path string) string {

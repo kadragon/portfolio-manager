@@ -752,3 +752,88 @@ func TestPortfolioAnnualizationOverflow(t *testing.T) {
 		}
 	})
 }
+
+func TestPortfolioExcludesFutureDepositsUntilKSTMidnight(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		c := newPortfolioContainer(t)
+		ctx := t.Context()
+		today := datex.FromTime(time.Now())
+		tomorrow := datex.FromTime(today.AddDate(0, 0, 1))
+		if _, err := c.Accounts.Create(ctx, "cash", numeric.FromInt(120)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Deposits.Create(ctx, numeric.FromInt(100), tomorrow, sql.NullString{}); err != nil {
+			t.Fatal(err)
+		}
+		summary, err := c.Portfolio.GetPortfolioSummary(ctx, false, services.BenchmarkModeLumpSum)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !summary.TotalInvested.IsZero() || summary.FirstDepositDate != nil || summary.ReturnRate != nil {
+			t.Errorf("future-only deposits: invested=%v first=%v return=%v", summary.TotalInvested, summary.FirstDepositDate, summary.ReturnRate)
+		}
+		yesterday := datex.FromTime(today.AddDate(0, 0, -1))
+		if _, err := c.StockPrices.Save(ctx, "360750", yesterday, numeric.FromInt(5), "KRW", "", sql.NullString{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Deposits.Create(ctx, numeric.FromInt(100), yesterday, sql.NullString{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.StockPrices.Save(ctx, "360750", today, numeric.FromInt(10), "KRW", "", sql.NullString{}); err != nil {
+			t.Fatal(err)
+		}
+		// Tomorrow's deposit must not be replayed against today's benchmark.
+		for _, tc := range []struct {
+			at                        time.Time
+			invested, rate, benchmark string
+		}{
+			{tomorrow.Add(-time.Second), "100", "20", "100"},
+			{tomorrow.Time, "200", "-40", "50"},
+		} {
+			time.Sleep(time.Until(tc.at))
+			summary, err := c.Portfolio.GetPortfolioSummary(ctx, false, services.BenchmarkModeTimingMatched)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := summary.BenchmarkReturns[0].ReturnRate; got == nil || got.String() != tc.benchmark {
+				t.Errorf("at %v: benchmark=%v, want %s", tc.at, got, tc.benchmark)
+			}
+			if summary.TotalInvested.String() != tc.invested || summary.ReturnRate == nil || summary.ReturnRate.String() != tc.rate {
+				t.Errorf("at %v: invested=%v return=%v", tc.at, summary.TotalInvested, summary.ReturnRate)
+			}
+		}
+	})
+}
+
+func TestDashboardSkipsIncompatiblePriceCurrencies(t *testing.T) {
+	ctx := t.Context()
+	c := newPortfolioContainer(t)
+	start, today := datex.New(2026, 5, 29), datex.New(2026, 6, 1)
+	c.Prices.WithTodayProvider(func() time.Time { return today.Time })
+	if _, err := c.Deposits.Create(ctx, numeric.FromInt(100), start, sql.NullString{}); err != nil {
+		t.Fatal(err)
+	}
+	// pm price set can change the currency on one date without changing the series.
+	for _, row := range []struct{ ticker, past, current string }{
+		{"226490", "USD", "KRW"}, {"360750", "KRW", "USD"},
+	} {
+		if _, err := c.StockPrices.Save(ctx, row.ticker, start, numeric.FromInt(10), row.past, "", sql.NullString{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.StockPrices.Save(ctx, row.ticker, today, numeric.FromInt(14000), row.current, "", sql.NullString{}); err != nil {
+			t.Fatal(err)
+		}
+		if rate, ok := c.Prices.GetStockChangeRates(ctx, row.ticker, []string{"1d"})["1d"]; ok {
+			t.Errorf("%s: change across currencies = %v", row.ticker, rate)
+		}
+	}
+	for _, mode := range []services.BenchmarkMode{services.BenchmarkModeLumpSum, services.BenchmarkModeTimingMatched} {
+		summary, err := c.Portfolio.GetPortfolioSummary(ctx, false, mode)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if summary.BenchmarkAvailableCount != 0 {
+			t.Errorf("%s: mixed currency benchmarks = %+v", mode, summary.BenchmarkReturns)
+		}
+	}
+}

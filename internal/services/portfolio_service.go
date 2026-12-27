@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"time"
 
@@ -176,12 +177,21 @@ func (s *PortfolioService) GetPortfolioSummary(ctx context.Context, includeChang
 	if err != nil {
 		return nil, fmt.Errorf("list deposits: %w", err)
 	}
+	// Only cash flows effective as of today belong in either return calculation.
+	today := datex.FromTime(ktime.NowKST())
+	deposits = slices.DeleteFunc(deposits, func(d models.Deposit) bool {
+		return d.DepositDate.ISO() > today.ISO()
+	})
 	for _, d := range deposits {
 		totalInvested = numeric.Wrap(totalInvested.Add(d.Amount.Decimal))
 	}
 	firstDate, err := s.deposits.GetFirstDepositDate(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("get first deposit date: %w", err)
+	}
+
+	if len(deposits) == 0 {
+		firstDate = nil
 	}
 
 	totalAssets := numeric.Wrap(totalStockValue.Add(totalCash.Decimal))
@@ -193,7 +203,7 @@ func (s *PortfolioService) GetPortfolioSummary(ctx context.Context, includeChang
 		returnRate = &r
 
 		if firstDate != nil {
-			daysElapsed := datex.DaysBetween(*firstDate, datex.FromTime(ktime.NowKST()))
+			daysElapsed := datex.DaysBetween(*firstDate, today)
 			if daysElapsed > 0 {
 				ratio, _ := totalAssets.Div(totalInvested.Decimal).Float64()
 				annualizedRatio := math.Pow(ratio, 365.0/float64(daysElapsed))
@@ -271,8 +281,8 @@ func (s *PortfolioService) computeTimingMatchedBenchmarkReturns(ctx context.Cont
 // timingMatchedReturn is the per-benchmark simulation behind
 // computeTimingMatchedBenchmarkReturns; nil means "not fully priceable".
 func (s *PortfolioService) timingMatchedReturn(ctx context.Context, ticker string, deposits []models.Deposit) *numeric.Decimal {
-	currentPrice, _, _ := s.priceService.GetStockPrice(ctx, ticker)
-	if !currentPrice.IsPositive() {
+	currentPrice, currency, _ := s.priceService.GetStockPrice(ctx, ticker)
+	if currency != "KRW" || !currentPrice.IsPositive() {
 		return nil
 	}
 
@@ -284,14 +294,14 @@ func (s *PortfolioService) timingMatchedReturn(ctx context.Context, ticker strin
 			// Nothing to replay, and no price lookup to risk failing on.
 			continue
 		}
-		buyPrice, priceDate := s.priceService.GetPriceOnOrBefore(ctx, ticker, d.DepositDate)
-		if buyPrice == nil || staleBenchmarkPrice(priceDate, d.DepositDate) {
+		close := s.priceService.getOnOrBefore(ctx, ticker, d.DepositDate)
+		if close == nil || close.Currency != currency || staleBenchmarkPrice(close.PriceDate, d.DepositDate) {
 			return nil
 		}
 		// A negative amount (withdrawal/correction) sells units at that date's
 		// price rather than only shrinking the base: keeping the units while the
 		// denominator drops would fabricate benchmark return out of a withdrawal.
-		units = numeric.Wrap(units.Add(d.Amount.Div(buyPrice.Decimal)))
+		units = numeric.Wrap(units.Add(d.Amount.Div(close.Price.Decimal)))
 	}
 	if !invested.IsPositive() {
 		return nil

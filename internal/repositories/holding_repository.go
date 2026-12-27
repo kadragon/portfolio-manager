@@ -193,3 +193,25 @@ func toHolding(row sqlc.Holding) models.Holding {
 		UpdatedAt: row.UpdatedAt.Time,
 	}
 }
+
+// AccountSyncTx binds the holdings and cash repositories to one snapshot.
+type AccountSyncTx struct {
+	tx       *sql.Tx
+	Holdings *HoldingRepository
+	Accounts *AccountRepository
+}
+
+func (r *HoldingRepository) BeginAccountSync(ctx context.Context) (*AccountSyncTx, error) {
+	if r.db == nil {
+		return nil, errors.New("account sync requires a database connection")
+	}
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	q := r.q.WithTx(tx)
+	return &AccountSyncTx{tx: tx, Holdings: NewHoldingRepository(q), Accounts: NewAccountRepository(q)}, nil
+}
+
+func (t *AccountSyncTx) Commit() error { return t.tx.Commit() }
+func (t *AccountSyncTx) Rollback()     { _ = t.tx.Rollback() }

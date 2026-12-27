@@ -203,14 +203,13 @@ func (s *PriceSyncService) SyncOnce(ctx context.Context) (SyncResult, error) {
 
 		// Persist resolved exchange (long form) to stock when it differs from the stored value.
 		// canonical is the long code (NASD/NYSE/AMEX), the form stocks.exchange holds.
-		if target.stock != nil && quote.Exchange != "" {
-			canonical := quote.Exchange
-			if target.stock.Exchange == nil || *target.stock.Exchange != canonical {
-				if _, err := s.stocks.UpdateExchange(ctx, target.stock.ID, canonical); err == nil {
-					target.stock.Exchange = &canonical
-					preferredExchange = canonical
-				} else {
-					log.Printf("price sync: update exchange %s: %v", target.ticker, err)
+		if len(target.stocks) > 0 && quote.Exchange != "" {
+			preferredExchange = quote.Exchange
+			for _, st := range target.stocks {
+				if st.Exchange == nil || *st.Exchange != preferredExchange {
+					if _, err := s.stocks.UpdateExchange(ctx, st.ID, preferredExchange); err != nil {
+						log.Printf("price sync: update exchange %s: %v", target.ticker, err)
+					}
 				}
 			}
 		}
@@ -615,7 +614,7 @@ func (s *PriceSyncService) syncHistoricalClose(
 type priceSyncTarget struct {
 	ticker            string
 	preferredExchange string
-	stock             *models.Stock
+	stocks            []models.Stock
 	depositDates      []datex.Date
 }
 
@@ -631,22 +630,30 @@ func syncTargets(stocks []models.Stock, deposits []datex.Date) []priceSyncTarget
 
 	benchmarks := slices.Concat(dashboardBenchmarks, timingMatchedBenchmarks)
 	targets := make([]priceSyncTarget, 0, len(stocks)+len(benchmarks))
-	seen := make(map[string]bool, len(stocks)+len(benchmarks))
-	for i := range stocks {
-		preferredExchange := ""
-		if stocks[i].Exchange != nil {
-			preferredExchange = *stocks[i].Exchange
+	// Prices are keyed by ticker even when multiple groups hold the stock.
+	byTicker := make(map[string][]models.Stock, len(stocks))
+	for _, st := range stocks {
+		if _, seen := byTicker[st.Ticker]; !seen {
+			targets = append(targets, priceSyncTarget{ticker: st.Ticker, depositDates: dates[st.Ticker]})
 		}
-		targets = append(targets, priceSyncTarget{
-			ticker:            stocks[i].Ticker,
-			preferredExchange: preferredExchange,
-			stock:             &stocks[i],
-			depositDates:      dates[stocks[i].Ticker],
-		})
-		seen[stocks[i].Ticker] = true
+		byTicker[st.Ticker] = append(byTicker[st.Ticker], st)
+	}
+	for i := range targets {
+		target := &targets[i]
+		target.stocks = byTicker[target.ticker]
+		for _, st := range target.stocks {
+			if st.Exchange == nil || *st.Exchange == "" {
+				continue
+			}
+			if target.preferredExchange != "" && target.preferredExchange != *st.Exchange {
+				target.preferredExchange = "" // Conflicting hints: let the client resolve it.
+				break
+			}
+			target.preferredExchange = *st.Exchange
+		}
 	}
 	for _, b := range benchmarks {
-		if seen[b.ticker] {
+		if _, seen := byTicker[b.ticker]; seen {
 			continue
 		}
 		targets = append(targets, priceSyncTarget{
@@ -654,7 +661,7 @@ func syncTargets(stocks []models.Stock, deposits []datex.Date) []priceSyncTarget
 			depositDates:      dates[b.ticker],
 			preferredExchange: b.preferredExchange,
 		})
-		seen[b.ticker] = true
+		byTicker[b.ticker] = nil
 	}
 	return targets
 }
