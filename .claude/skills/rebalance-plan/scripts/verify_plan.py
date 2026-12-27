@@ -69,7 +69,12 @@ def main() -> None:
         remainder = available - buys
         if buys < 0 or sells < 0:
             failures.append(f"[account:{a['name']}] buys and sells must be nonnegative")
-        elif buys > available:
+        # Phase A sells precede all buys, including replacements in the same group.
+        if sells > pre_value:
+            failures.append(
+                f"[account:{a['name']}] sells {sells} exceed pre-trade value {pre_value}"
+            )
+        if buys > available:
             failures.append(
                 f"[account:{a['name']}] buys {buys} exceed sells+cash {available}"
             )

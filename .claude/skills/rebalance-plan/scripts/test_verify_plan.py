@@ -192,6 +192,24 @@ class VerifyPlanTest(unittest.TestCase):
         self.assertIn("[group:A]", out)
         self.assertIn("negative", out)
 
+    def test_another_accounts_holdings_cannot_fund_a_sale(self):
+        code, out, _ = run({
+            "accounts": [
+                {"name": "ISA", "pre_value_krw": 1000, "cash_krw": 0,
+                 "buys_krw": 10000, "sells_krw": 10000},
+                {"name": "TOSS", "pre_value_krw": 99000, "cash_krw": 0,
+                 "buys_krw": 0, "sells_krw": 0},
+            ],
+            "groups": [
+                {"name": "A", "pre_value_krw": 60000, "trade_krw": -10000,
+                 "effective_target_pct": 50, "band_pct": 1},
+                {"name": "B", "pre_value_krw": 40000, "trade_krw": 10000,
+                 "effective_target_pct": 50, "band_pct": 1},
+            ],
+        })
+        self.assertEqual(code, 1)
+        self.assertIn("[account:ISA] sells 10000 exceed", out)
+
     def test_missing_arrays_exits_nonzero(self):
         code, _, _ = run({"accounts": [], "groups": []})
         self.assertNotEqual(code, 0)
