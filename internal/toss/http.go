@@ -118,7 +118,14 @@ func doRequest[T any](c *Client, prefix string, req *http.Request) (T, error) {
 	if err := req.Context().Err(); err != nil {
 		return zero, fmt.Errorf("%s: request: %w", prefix, err)
 	}
-	resp, err := c.HTTP.Do(req) //nolint:gosec // BaseURL is operator-controlled config or httptest URL.
+	client := c.HTTP
+	if req.Method != http.MethodGet {
+		// Go follows 307/308 by replaying the mutation. Keep reads and the shared client unchanged.
+		oneShot := *client
+		oneShot.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		client = &oneShot
+	}
+	resp, err := client.Do(req) //nolint:gosec // BaseURL is operator-controlled config or httptest URL.
 	if err != nil {
 		var opErr *net.OpError
 		if errors.As(err, &opErr) && opErr.Op == "dial" {
@@ -134,6 +141,9 @@ func doRequest[T any](c *Client, prefix string, req *http.Request) (T, error) {
 			return zero, fmt.Errorf("%s: HTTP %d: read response: %w", prefix, resp.StatusCode, err)
 		}
 		return zero, &responseError{fmt.Errorf("%s: read response: %w", prefix, err)}
+	}
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		return zero, &responseError{fmt.Errorf("%s: unexpected HTTP %d", prefix, resp.StatusCode)}
 	}
 	if resp.StatusCode >= 400 {
 		apiErr := parseAPIError(prefix, resp.StatusCode, respBody)

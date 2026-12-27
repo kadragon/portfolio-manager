@@ -3,6 +3,7 @@ package kis
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kadragon/portfolio-manager/internal/models"
 )
 
 // retryServer returns an httptest server that answers the auth refresh endpoint
@@ -276,5 +279,22 @@ func TestBalancePaginationKeepsContinuationAcrossTokenRefresh(t *testing.T) {
 	}
 	if want := []string{"", "N", "N"}; !slices.Equal(trConts, want) {
 		t.Errorf("tr_cont per request = %q, want %q", trConts, want)
+	}
+}
+
+func TestSessionPostDoesNotReplayRedirect(t *testing.T) {
+	calls := 0
+	client, baseURL := makeClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls == 1 {
+			http.Redirect(w, r, "/next", http.StatusTemporaryRedirect)
+			return
+		}
+		fmt.Fprint(w, `{"rt_cd":"0"}`)
+	}))
+	_, err := testSession(client, baseURL, "real", makeManager(t, "tok")).
+		post(t.Context(), "/order", "TRID", map[string]string{"PDNO": "005930"})
+	if calls != 1 || !errors.Is(err, models.ErrOrderOutcomeUnknown) {
+		t.Fatalf("got %d requests, err %v, want one request and unknown outcome", calls, err)
 	}
 }

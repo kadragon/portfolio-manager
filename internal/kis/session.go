@@ -114,7 +114,7 @@ func (s *Session) post(ctx context.Context, path, trID string, payload map[strin
 	if err != nil {
 		return nil, err
 	}
-	if resp.status == http.StatusBadGateway || resp.status == http.StatusGatewayTimeout {
+	if (resp.status >= 300 && resp.status < 400) || resp.status == http.StatusBadGateway || resp.status == http.StatusGatewayTimeout {
 		return nil, fmt.Errorf("%w: KIS HTTP %d: %s", models.ErrOrderOutcomeUnknown, resp.status, resp.body)
 	}
 	if resp.status >= 400 {
@@ -181,7 +181,14 @@ func (s *Session) setHeaders(req *http.Request, token, trID string) {
 }
 
 func (s *Session) send(req *http.Request) (*response, error) {
-	resp, err := s.HTTP.Do(req)
+	client := s.HTTP
+	if req.Method == http.MethodPost {
+		// Go follows 307/308 by replaying the mutation. Keep reads and the shared client unchanged.
+		oneShot := *client
+		oneShot.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		client = &oneShot
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}
