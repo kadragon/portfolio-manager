@@ -1919,6 +1919,11 @@ func TestParseUSPriceBaseWhenLastZero(t *testing.T) {
 			want: 195.00,
 		},
 		{
+			name: "decimal zero, base has value",
+			body: `{"output":{"last":"0.0000","base":"195.00"}}`,
+			want: 195.00,
+		},
+		{
 			name: "last empty, base has value",
 			body: `{"output":{"last":"","base":"195.00"}}`,
 			want: 195.00,
