@@ -7,7 +7,7 @@ Claude Code 스킬로 대화하며 사용할 수 있습니다.
 ## 주요 기능
 
 - **포트폴리오 관리** — `portfolio-data`로 계좌, 그룹, 종목, 입금 내역, 보유 수량을 등록·조회·수정·삭제합니다.
-- **대시보드** — 현재가, 평가액, 수익률과 연환산 수익률, 그룹별 비중을 확인합니다. 벤치마크는 첫 입금일부터의 가격 변동률(`lump-sum`, 기본값) 또는 각 입금 시점에 맞춰 투자한 결과(`timing-matched`)로 비교합니다.
+- **대시보드** — 현재가, 평가액, 수익률과 연환산 수익률을 확인합니다. 그룹별 실제 비중은 `pm snapshot -fx <원/달러 환율>`로 조회합니다. 벤치마크는 첫 입금일부터의 가격 변동률(`lump-sum`, 기본값) 또는 각 입금 시점에 맞춰 투자한 결과(`timing-matched`)로 비교합니다.
 - **계좌와 시세 동기화** — `portfolio-sync`로 보유 종목과 원화·달러 잔액을 갱신하고 KIS에서 종목별 자산 분류를 가져옵니다. 계좌와 가격은 명령을 실행할 때만 갱신됩니다.
 - **가격 이력** — 일별 가격을 조회하거나 직접 정정합니다. `pm price-backfill`로 과거 종가를 채우고 `pm price repair`로 휴장일에 잘못 저장한 종가를 점검합니다.
 - **리밸런싱** — `rebalance-plan`이 `pm snapshot`의 그룹별 평가 결과를 바탕으로 매매 계획을 세웁니다. `execute-rebalance-plan`은 TOSS·ISA 계좌 주문을 처리합니다.
@@ -43,6 +43,7 @@ go run ./cmd/pm dashboard
 go run ./cmd/pm toss help
 ```
 
+`dashboard`와 `snapshot`은 기존 DB를 읽기 전용으로 엽니다. 처음에는 `pm account list`로 DB를 생성하세요.
 기본 데이터베이스는 `.data/portfolio.db`입니다. 다른 파일을 쓰려면 `PORTFOLIO_DB_PATH`를 지정하세요.
 
 ### 환경 변수 (`.env`)
@@ -70,8 +71,8 @@ EXIM_AUTH_KEY=
 # USD_KRW_RATE=1350.00
 ```
 
-**KIS 모의투자에는 `demo`, `vps`, `paper` 중 하나를 지정하세요.** `real`은 실전투자용입니다.
-값을 생략하거나 잘못 입력해도 실전투자 서버에 연결합니다.
+**KIS 모의투자에는 `demo`, `vps`, `paper` 중 하나를 지정하세요.** `real`과 `prod`는 실전투자용입니다.
+생략하면 `real`을 사용합니다. 알 수 없는 값도 실전 서버 주소를 선택하지만 거래 ID를 선택할 때 오류가 납니다.
 
 달러 자산을 원화로 평가하려면 환율을 설정하세요. `USD_KRW_RATE`가 EXIM보다 우선하며
 둘 다 없으면 대시보드에 달러 자산의 원화 평가액이 0원으로 표시될 수 있습니다.
@@ -84,7 +85,8 @@ EXIM_AUTH_KEY=
 - `rebalance-order`는 KIS와 Toss에 시장가 주문을 냅니다. `-price`를 지정하면 지정가 주문을 냅니다.
 - `toss-order-manage`는 주문 정정·취소, 조건 주문, 미국 주식 달러 금액 주문과 소수점 수량 매도를 지원합니다.
 
-두 주문 도구 모두 기본값은 미리보기입니다. **`-yes`를 붙이면 주문 요청을 전송합니다.**
+두 주문 도구 모두 기본값은 미리보기입니다. `toss-order-manage`는 미리보기에서도 작업에 따라 기존 주문, 종목 정보, 매도 가능 수량을 조회합니다.
+**`-yes`를 붙이면 주문 요청을 전송합니다.**
 응답을 받지 못했다면 다시 주문하기 전에 증권사에서 접수 여부를 확인하세요.
 
 ### 코드 생성
@@ -105,7 +107,7 @@ cmd/toss-order-manage/  Toss 주문 관리
 .claude/skills/         Claude Code 스킬과 보조 스크립트
 internal/
   container/            저장소, 서비스, API 클라이언트 구성
-  services/             평가, 시세, 리밸런싱, 계좌 동기화
+  services/             평가, 시세, 주문 실행, 계좌 동기화
   repositories/         sqlc를 이용한 데이터 접근
   db/                   스키마와 sqlc 생성 코드
   kis/, toss/           증권사별 API 클라이언트
@@ -120,7 +122,7 @@ make go-test    # 전체 Go 테스트
 make go-cover   # 커버리지 기준 85% (sqlc 생성 코드, cmd, container, models 제외)
 ```
 
-KIS 실서버 연동 테스트는 기본적으로 건너뜁니다. API 인증 정보를 준비한 뒤 필요한 테스트만 실행하세요.
+KIS 실서버 연동 테스트는 기본적으로 건너뜁니다. 테스트는 `.env`를 직접 읽지 않으므로 `KIS_APP_KEY`, `KIS_APP_SECRET`, `KIS_ENV`를 셸에 내보낸 뒤 필요한 테스트만 실행하세요.
 
 ```bash
 KIS_LIVE=1 go test ./internal/kis -run TestLiveOverseasPriceRaw -v

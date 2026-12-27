@@ -17,9 +17,8 @@ go run ./cmd/pm account list            # 예: 계좌 목록
 go run ./cmd/pm dashboard               # 포트폴리오 요약
 ```
 
-`cmd/pm`의 전체 리소스/verb 표는 `go run ./cmd/pm help` 출력 또는
-`.claude/skills/portfolio-data/SKILL.md` 참고. 가격 동기화·계좌 동기화는 더 이상
-백그라운드로 자동 실행되지 않음 — `pm price-sync`/`pm sync`를 필요할 때 직접 호출.
+전체 명령은 `go run ./cmd/pm help`, Toss 세부 명령은 `go run ./cmd/pm toss help` 참고.
+가격·계좌 동기화는 필요할 때 `pm price-sync`와 `pm sync -account <이름 또는 UUID>`로 실행.
 
 ### Estimate overseas capital gains
 
@@ -113,9 +112,8 @@ go build -o pm ./cmd/pm    # pm 바이너리만
 ## 테스트
 
 ```bash
-make go-test               # go test ./... (integration 제외)
-make go-cover              # 커버리지 + 85% 게이트 (생성 코드 제외)
-go test -tags integration ./...   # 통합 테스트 포함
+make go-test               # go test ./... (로컬 통합 테스트 포함)
+make go-cover              # 구문 커버리지 85% 이상 (db/sqlc, cmd, container, models 제외)
 go test ./internal/arch/   # 아키텍처 가드 (레이어 경계)
 ```
 
@@ -145,7 +143,7 @@ Toss account sync requires:
 - `TOSS_BASE_URL` (optional; defaults to `https://openapi.tossinvest.com`)
 - `TOSS_ACCOUNT_SEQ` (optional for the live test; when absent, the first account from `/api/v1/accounts` is used)
 
-The live test calls only read endpoints: OAuth token issuance, accounts, holdings, KRW/USD buying power, and USD/KRW exchange rate. It logs counts and presence checks only; do not print tokens, account numbers, raw holdings, or balances.
+The test obtains an OAuth token and reads holdings and KRW/USD buying power. It lists accounts only when `TOSS_ACCOUNT_SEQ` is absent and fetches USD/KRW only for nonzero USD cash. It logs counts and presence checks only; do not print tokens, account numbers, raw holdings, or balances.
 
 ## 린트/검증
 

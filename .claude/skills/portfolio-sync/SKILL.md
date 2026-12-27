@@ -3,8 +3,7 @@ name: portfolio-sync
 description: >-
   Sync an account's holdings/cash from its linked broker (KIS or Toss),
   refresh stock prices, or backfill stock asset-class classification — via
-  `go run ./cmd/pm`, the CLI that replaced the web UI and its removed
-  background price-sync job (everything here is on-demand). Use for: "ISA
+  `go run ./cmd/pm`, the on-demand CLI. Use for: "ISA
   동기화해줘", "TOSS 계좌 동기화", "계좌 동기화해줘", "가격 갱신해줘", "가격 동기화", "시세
   업데이트", "가격이 오래됐어", "자산분류 채워줘", "ETF인지 주식인지 분류해줘", or when another
   skill reports stale prices needing refresh. For sync/price/classification
@@ -15,21 +14,18 @@ description: >-
 
 # Portfolio Sync
 
-Wraps `cmd/pm`'s broker-sync, price-sync, and stock-classification subcommands — the on-demand
-replacements for the web app's sync buttons and its removed 15-minute background price ticker
-and daily band-alert webhook. Nothing runs automatically anymore; every sync in this skill is
-triggered by the user asking for it. Run all commands from the repo root.
+Run all commands from the repo root. Only run the sync the user requested.
 
 ## Sync one account's holdings/cash from its broker
 
 ```bash
-go run ./cmd/pm sync -account "<name or unique substring>"
+go run ./cmd/pm sync -account "<UUID, name or unique substring>"
 ```
 
-- Account resolution is exact-name-or-unique-substring, same as portfolio-data's `-account` —
+- Account resolution accepts a UUID, exact name or unique substring, same as portfolio-data's `-account` —
   if it errors "ambiguous", list the matches and ask which one.
 - Routing (KIS vs Toss) is automatic based on which link the account has (`KisAccountNo` vs
-  `TossAccountSeq`) — you don't choose it.
+  `TossAccountSeq`). Toss takes precedence if both are set.
 - On success, the JSON result (`KisAccountSyncResult`) reports the KRW-converted aggregate
   `CashBalance`, raw `CashBalanceKRW` / `CashBalanceUSD`, optional `USDKRWRate`,
   `OldCashBalance`, `HoldingCount`, `CreatedStockCount`, and a `HoldingChanges` list — summarize
@@ -47,10 +43,10 @@ go run ./cmd/pm sync -account "<name or unique substring>"
   ```
   Never add `-confirm-empty` preemptively "just in case" — it removes a safety check that
   exists specifically to protect against data loss.
-- Config errors ("KIS sync service not configured" / "Toss sync service not configured" /
-  "has no KIS account number or Toss accountSeq linked") mean the account isn't linked yet —
-  that's a portfolio-data `account update` task (`-kis-account-no`/`-toss-account-seq`), not a
-  sync problem.
+- `is not linked to KIS or Toss` means the account needs `pm account update -id <UUID>`
+  with `-kis-account-no` or `-toss-account-seq`. For `sync service not configured`, check
+  broker credentials instead. Primary KIS sync also needs `KIS_CANO` or a valid
+  `KIS_ACCOUNT_NO`. The product code defaults to `01` when omitted.
 
 ## Refresh prices
 
@@ -58,10 +54,10 @@ go run ./cmd/pm sync -account "<name or unique substring>"
 go run ./cmd/pm price-sync
 ```
 
-Runs one full price-sync pass across all stocks (current prices + any missing historical
-closes) and returns `{"status": "synced"}` on success — per-ticker fetch failures are logged
-internally, not surfaced as a command failure, so a "synced" result doesn't guarantee every
-single ticker actually updated. `"synced_incomplete"` means `unsaved_prices` fetched current
+Runs one full price-sync pass across stocks and benchmarks (current prices, historical
+checkpoints and benchmark deposit dates). The JSON includes `status`, `unsaved_prices` and
+`unpriced_benchmark_dates`. Per-ticker fetch failures are logged, so `"synced"` does not
+guarantee every ticker updated. `"synced_incomplete"` means `unsaved_prices` fetched current
 prices could not be written to the database (the log names the tickers and the error), or
 `unpriced_benchmark_dates` deposit dates lack a usable benchmark close. A confirmed close
 in a different currency from the current price is counted as a gap and kept for manual correction.
@@ -70,8 +66,7 @@ command fails with an error and refreshes nothing. If a specific ticker still lo
 this, that's a kis-debug question (price client / exchange routing), not something to retry
 blindly.
 
-There is no longer a background job doing this every 15 minutes — if the user or another skill
-(e.g. rebalance-plan) needs current prices, run this explicitly first.
+If the user or another skill (e.g. rebalance-plan) needs current prices, run this explicitly first.
 
 A Korean close the user entered with `price set` after that day's 15:30 close is kept: the sync
 logs `kept today's close entered by hand` and does not store its quote for that date.
@@ -101,11 +96,11 @@ range — hand off to kis-debug rather than assuming the range was simply alread
 
 `stock_prices` (`internal/db/schema.sql`) keeps one row per `(ticker, price_date)` and
 accumulates real daily closes over time — it is not overwritten across dates. For a quick read
-of what's already cached (no KIS call), read `.data/portfolio.db` directly:
+of what's already cached (no KIS call), use `pm price list` for each ticker. It returns
+newest first, with a default limit of 30 rows.
 
 ```bash
-sqlite3 -separator '|' .data/portfolio.db \
-  "SELECT ticker, price_date, price FROM stock_prices WHERE price_date >= date('now','-10 day') ORDER BY ticker, price_date;"
+go run ./cmd/pm price list -ticker SPY -from 2026-01-01 -to 2026-01-31 -limit 31
 ```
 
 If a ticker is missing the dates you need, run `price-backfill` for it first (above), then
@@ -119,11 +114,9 @@ over the window or USD/KRW moved.
 go run ./cmd/pm classify-stocks
 ```
 
-Classifies unclassified stocks as `"etf"` or `"stock"` via KIS lookups (needed so IRP/연금
-account eligibility checks — ETF/fund-only — work correctly). Returns a
-`StockClassificationResult` with `Total`/`Classified`/`Skipped`/`Failed` counts — report the
-`Failed` count to the user if non-zero (those stocks got a non-fatal sentinel tag, not a real
-classification, and may need a manual look).
+Fills missing `asset_class` and `security_group` via KIS. Report the
+`Total`/`Classified`/`Skipped`/`Failed` counts. An unresolved asset class can be marked
+`unknown`, which subsequent runs skip. Check failures with `pm stock list`.
 
 ## KIS rate limit
 

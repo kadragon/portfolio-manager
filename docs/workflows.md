@@ -17,19 +17,19 @@ Skip for trivial changes.
 The primary cycle for behavioral changes.
 
 **Step 1: Scope check**
-Before writing code, if the change touches ≥3 directories or `services/kis/`: launch an Explore agent to map the area first.
+Before writing code, if the change touches ≥3 directories or `internal/kis/`: launch an Explore agent to map the area first.
 
 **Step 2: Define done**
 Write testable acceptance criteria before touching production code. What does "complete" look like in concrete, verifiable terms?
 
 **Step 3: Implement**
 - TDD: failing test → passing → refactor.
-- Keep coverage ≥85% (branch). CI enforces this.
-- No layer boundary violations (GP-1, GP-3). `pytest tests/arch/` enforces this.
-- Run `uv run ruff check` + `uv run pyright` before committing.
+- Keep statement coverage ≥85% (`make go-cover`). CI excludes `db/sqlc`, `cmd`, `container`, and `models` from the gate.
+- No layer boundary violations (GP-1, GP-3). `go test ./internal/arch/` enforces this.
+- Run `make go-vet` and `make go-lint` before committing.
 
 **Step 4: Verify**
-Pre-commit hooks run pyright, ruff, bandit, and pytest automatically. All must pass.
+Pre-commit always runs `go test ./...`. It also runs `golangci-lint run` for Go files and `sqlc diff` for staged files. All must pass.
 
 ## `draft` — Documentation
 
