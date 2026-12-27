@@ -487,3 +487,15 @@ func TestRejectInvalidOrderNumbers(t *testing.T) {
 		}
 	}
 }
+
+func TestConditionalPreviewRejectsInvalidExpiration(t *testing.T) {
+	first := toss.ConditionRequest{OrderSide: "SELL", TriggerPrice: "100"}
+	for _, action := range []string{"create-conditional", "modify-conditional"} {
+		for _, date := range []string{"2030-02-29", "2030-01-01extra"} {
+			err := validateAction(action, "", "id", "MARKET", "1", "ABC", "SINGLE", date, first, nil)
+			if err == nil || !strings.Contains(err.Error(), "-expire-date") {
+				t.Errorf("%s expiry %q: got %v, want date error", action, date, err)
+			}
+		}
+	}
+}

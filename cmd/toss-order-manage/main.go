@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"github.com/kadragon/portfolio-manager/internal/container"
+	"github.com/kadragon/portfolio-manager/internal/datex"
 	"github.com/kadragon/portfolio-manager/internal/models"
 	"github.com/kadragon/portfolio-manager/internal/numeric"
 	"github.com/kadragon/portfolio-manager/internal/toss"
@@ -387,6 +388,9 @@ func validateAction(
 		}
 		if strings.TrimSpace(expireDate) == "" {
 			return fmt.Errorf("-expire-date is required")
+		}
+		if _, err := datex.ParseDate(strings.TrimSpace(expireDate)); err != nil {
+			return fmt.Errorf("invalid -expire-date: %w", err)
 		}
 		if first.OrderSide == "" {
 			return fmt.Errorf("-first-side is required")
