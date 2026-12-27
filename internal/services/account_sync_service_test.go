@@ -825,3 +825,54 @@ func TestSyncAccountRejectsSnapshotAfterAccountChange(t *testing.T) {
 		t.Fatalf("stale snapshot overwrote replacement account: %+v, %v", got, err)
 	}
 }
+
+type duringClassification func()
+
+func (f duringClassification) Classify(_, _ string) (string, string, error) {
+	f()
+	return "stock", "", nil
+}
+
+func TestSyncAccountProtectsNewerHoldingsDuringClassification(t *testing.T) {
+	ctx := t.Context()
+	c := newPortfolioContainer(t)
+	account, err := c.Accounts.Create(ctx, "test", numeric.FromInt(100))
+	if err != nil {
+		t.Fatal(err)
+	}
+	group, err := c.Groups.Create(ctx, "test", 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stock, err := c.Stocks.Create(ctx, "ABC", group.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.Holdings.Create(ctx, account.ID, stock.ID, numeric.FromInt(5)); err != nil {
+		t.Fatal(err)
+	}
+
+	syncer := func(qty int64) *services.KisAccountSyncService {
+		client := &mockBalanceClient{snapshot: models.KisAccountSnapshot{
+			PreserveCashBalance: true,
+			Holdings:            []models.KisHoldingPosition{{Ticker: stock.Ticker, Quantity: numeric.FromInt(qty)}},
+		}}
+		return services.NewKisAccountSyncService(c.Accounts, c.Holdings, c.Stocks, c.Groups, client, "")
+	}
+	older := syncer(5)
+	older.SetClassifier(duringClassification(func() {
+		// A newer sync finishes while the older one waits on the classifier.
+		// Neither snapshot reports cash, so the account timestamp stays unchanged.
+		if _, err := syncer(7).SyncAccount(ctx, account, "", "", false); err != nil {
+			t.Fatal(err)
+		}
+	}))
+	_, err = older.SyncAccount(ctx, account, "", "", false)
+	if err == nil || !strings.Contains(err.Error(), "holdings changed") {
+		t.Errorf("expected a stale snapshot error, got %v", err)
+	}
+	got, err := c.Holdings.ListByAccount(ctx, account.ID)
+	if err != nil || len(got) != 1 || got[0].Quantity.String() != "7" {
+		t.Fatalf("newer holding lost: got %+v, err %v", got, err)
+	}
+}
