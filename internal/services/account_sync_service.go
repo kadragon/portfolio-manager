@@ -238,6 +238,13 @@ func (s *KisAccountSyncService) SyncAccount(
 			return models.KisAccountSyncResult{}, err
 		}
 		defer tx.Rollback()
+		current, err := tx.Accounts.GetByID(ctx, account.ID)
+		if err != nil {
+			return models.KisAccountSyncResult{}, err
+		}
+		if current == nil || !current.UpdatedAt.Equal(account.UpdatedAt) {
+			return models.KisAccountSyncResult{}, errors.New("account changed while fetching balances; retry sync")
+		}
 		holdings, accounts = tx.Holdings, tx.Accounts
 	}
 
