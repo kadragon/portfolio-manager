@@ -129,7 +129,7 @@ func TestOrderExecutionService_PlaceOrder_NormalizesTickerCase(t *testing.T) {
 	toss := &fakeTossOrderClient{resp: map[string]any{"result": map[string]any{"orderId": "abc"}}}
 
 	svc := NewOrderExecutionService(accounts, executions, nil, toss)
-	if _, err := svc.PlaceOrder(context.Background(), "TOSS", "aapl", "sell", 3, "", "USD", ""); err != nil {
+	if _, err := svc.PlaceOrder(context.Background(), "TOSS", " aapl ", "sell", 3, "", "USD", ""); err != nil {
 		t.Fatalf("PlaceOrder returned error: %v", err)
 	}
 	if toss.calledIntent.Ticker != "AAPL" {

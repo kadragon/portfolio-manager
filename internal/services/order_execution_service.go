@@ -141,6 +141,9 @@ func PrepareOrder(ticker, side string, quantity int, exchange, currency, price s
 	return PreparedOrder{record: record, limitPrice: price}, nil
 }
 
+// Ticker returns the symbol used for submission and the audit record.
+func (o PreparedOrder) Ticker() string { return o.record.Ticker }
+
 // PreviewType includes the submitted limit price when present.
 func (o PreparedOrder) PreviewType() string {
 	if o.record.Price != nil {
