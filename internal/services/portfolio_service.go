@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"time"
 
@@ -176,12 +177,21 @@ func (s *PortfolioService) GetPortfolioSummary(ctx context.Context, includeChang
 	if err != nil {
 		return nil, fmt.Errorf("list deposits: %w", err)
 	}
+	// Only cash flows effective as of today belong in either return calculation.
+	today := datex.FromTime(ktime.NowKST())
+	deposits = slices.DeleteFunc(deposits, func(d models.Deposit) bool {
+		return d.DepositDate.ISO() > today.ISO()
+	})
 	for _, d := range deposits {
 		totalInvested = numeric.Wrap(totalInvested.Add(d.Amount.Decimal))
 	}
 	firstDate, err := s.deposits.GetFirstDepositDate(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("get first deposit date: %w", err)
+	}
+
+	if len(deposits) == 0 {
+		firstDate = nil
 	}
 
 	totalAssets := numeric.Wrap(totalStockValue.Add(totalCash.Decimal))
@@ -193,7 +203,7 @@ func (s *PortfolioService) GetPortfolioSummary(ctx context.Context, includeChang
 		returnRate = &r
 
 		if firstDate != nil {
-			daysElapsed := datex.DaysBetween(*firstDate, datex.FromTime(ktime.NowKST()))
+			daysElapsed := datex.DaysBetween(*firstDate, today)
 			if daysElapsed > 0 {
 				ratio, _ := totalAssets.Div(totalInvested.Decimal).Float64()
 				annualizedRatio := math.Pow(ratio, 365.0/float64(daysElapsed))
