@@ -63,7 +63,9 @@ closes) and returns `{"status": "synced"}` on success — per-ticker fetch failu
 internally, not surfaced as a command failure, so a "synced" result doesn't guarantee every
 single ticker actually updated. `"synced_incomplete"` means `unsaved_prices` fetched current
 prices could not be written to the database (the log names the tickers and the error), or
-`unpriced_benchmark_dates` deposit dates have no close for a benchmark. When the database cannot list the stocks or deposits, the
+`unpriced_benchmark_dates` deposit dates lack a usable benchmark close. A confirmed close
+in a different currency from the current price is counted as a gap and kept for manual correction.
+When the database cannot list the stocks or deposits, the
 command fails with an error and refreshes nothing. If a specific ticker still looks stale after
 this, that's a kis-debug question (price client / exchange routing), not something to retry
 blindly.
