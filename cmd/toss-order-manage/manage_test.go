@@ -99,9 +99,10 @@ func TestRunManageOrder(t *testing.T) {
 			unknownErr:  "cancel conditional order: ",
 		},
 	} {
+		const validLookup = `{"result":{"orderId":"O1","conditionalOrderId":"C1","symbol":"ABC","quantity":"50"}}`
 		// run drives the action against a fake server that answers lookups and
 		// mutations with the given statuses; status 0 drops the reply.
-		run := func(t *testing.T, yes bool, lookupStatus, mutationStatus int) (calls []string, stdout string, err error) {
+		run := func(t *testing.T, yes bool, lookupStatus, mutationStatus int, lookupBody string) (calls []string, stdout string, err error) {
 			t.Helper()
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/oauth2/token" {
@@ -119,7 +120,7 @@ func TestRunManageOrder(t *testing.T) {
 				switch {
 				case r.Method == http.MethodGet:
 					w.WriteHeader(lookupStatus)
-					fmt.Fprint(w, `{"result":{"orderId":"O1","conditionalOrderId":"C1","symbol":"ABC","quantity":"50"}}`)
+					fmt.Fprint(w, lookupBody)
 				case mutationStatus == 0:
 					panic(http.ErrAbortHandler)
 				case r.Method == http.MethodDelete && mutationStatus == http.StatusOK:
@@ -152,7 +153,7 @@ func TestRunManageOrder(t *testing.T) {
 		}
 
 		t.Run(tt.action+" preview", func(t *testing.T) {
-			calls, stdout, err := run(t, false, http.StatusOK, http.StatusOK)
+			calls, stdout, err := run(t, false, http.StatusOK, http.StatusOK, validLookup)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -164,7 +165,7 @@ func TestRunManageOrder(t *testing.T) {
 			}
 		})
 		t.Run(tt.action+" confirmed", func(t *testing.T) {
-			calls, stdout, err := run(t, true, http.StatusOK, http.StatusOK)
+			calls, stdout, err := run(t, true, http.StatusOK, http.StatusOK, validLookup)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -174,7 +175,7 @@ func TestRunManageOrder(t *testing.T) {
 			}
 		})
 		t.Run(tt.action+" unknown outcome", func(t *testing.T) {
-			calls, stdout, err := run(t, true, http.StatusOK, 0)
+			calls, stdout, err := run(t, true, http.StatusOK, 0, validLookup)
 			guidance := "; check Toss order history before retrying"
 			if strings.HasSuffix(tt.action, "-conditional") {
 				guidance = "; check the Toss conditional order list and order history before retrying"
@@ -192,7 +193,7 @@ func TestRunManageOrder(t *testing.T) {
 		}
 		for _, yes := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s failed lookup yes=%t", tt.action, yes), func(t *testing.T) {
-				calls, stdout, err := run(t, yes, http.StatusNotFound, http.StatusOK)
+				calls, stdout, err := run(t, yes, http.StatusNotFound, http.StatusOK, validLookup)
 				if err == nil || !strings.HasPrefix(err.Error(), tt.lookupErr) {
 					t.Errorf("error = %v, want prefix %q", err, tt.lookupErr)
 				}
@@ -201,6 +202,15 @@ func TestRunManageOrder(t *testing.T) {
 					t.Errorf("stdout = %q, want none", stdout)
 				}
 			})
+			for _, lookupBody := range []string{`{"result":null}`, `{"result":{"orderId":"other","conditionalOrderId":"other"}}`} {
+				t.Run(fmt.Sprintf("%s invalid lookup yes=%t", tt.action, yes), func(t *testing.T) {
+					calls, stdout, err := run(t, yes, http.StatusOK, http.StatusOK, lookupBody)
+					if err == nil || !strings.HasPrefix(err.Error(), tt.lookupErr) || stdout != "" {
+						t.Errorf("got err %v, stdout %q, want lookup failure for %s", err, stdout, lookupBody)
+					}
+					checkCalls(t, calls, tt.lookup)
+				})
+			}
 		}
 	}
 }
