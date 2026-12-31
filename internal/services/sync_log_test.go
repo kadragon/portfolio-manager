@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"github.com/kadragon/portfolio-manager/internal/models"
@@ -55,13 +56,35 @@ func TestRotateIfNeeded(t *testing.T) {
 		t.Errorf("small file should not rotate, but %s.1 exists", path)
 	}
 
+	// Distinct contents expose overwrites if rotation moves newer backups first.
+	for i := 1; i <= _logBackupCount; i++ {
+		n := strconv.Itoa(i)
+		if err := os.WriteFile(path+"."+n, []byte(n), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	// File at/over the threshold → rotated to .1 (sparse via Truncate).
 	if err := os.Truncate(path, _maxSyncLogBytes); err != nil {
 		t.Fatal(err)
 	}
 	(&KisAccountSyncService{logPath: path}).rotateIfNeeded()
-	if _, err := os.Stat(path + ".1"); err != nil {
+	if info, err := os.Stat(path + ".1"); err != nil {
 		t.Errorf("oversized file should rotate to %s.1: %v", path, err)
+	} else if info.Size() != _maxSyncLogBytes {
+		t.Errorf("newest backup size = %d, want %d", info.Size(), _maxSyncLogBytes)
+	}
+	for i := 2; i <= _logBackupCount; i++ {
+		data, err := os.ReadFile(path + "." + strconv.Itoa(i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(data) != strconv.Itoa(i-1) {
+			t.Errorf("backup .%d contains %q, want previous .%d", i, data, i-1)
+		}
+	}
+	if _, err := os.Stat(path + "." + strconv.Itoa(_logBackupCount+1)); !os.IsNotExist(err) {
+		t.Errorf("unexpected backup beyond retention limit, stat error = %v", err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Errorf("after rotation original path should be gone, got err=%v", err)
