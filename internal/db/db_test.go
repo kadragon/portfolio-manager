@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/kadragon/portfolio-manager/internal/ktime"
 	"github.com/kadragon/portfolio-manager/internal/numeric"
@@ -195,5 +196,75 @@ func TestWriteTransactionReservesWriterBeforeReading(t *testing.T) {
 	}
 	if _, err := second.ExecContext(ctx, add, uuidx.New(), "2026-01-01"); err != nil {
 		t.Fatalf("competing write after commit: %v", err)
+	}
+}
+
+func TestOpenCurrentSchemaDuringWrite(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "current.db")
+	first, _, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	writer, err := first.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Rollback()
+	if _, err := writer.ExecContext(ctx, `INSERT INTO deposits(id, amount, deposit_date, created_at, updated_at)
+		VALUES ('pending', 100, '2000-01-01', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`); err != nil {
+		t.Fatal(err)
+	}
+
+	start := time.Now()
+	second, _, err := Open(path)
+	if err != nil {
+		t.Fatalf("open during write: %v", err)
+	}
+	defer second.Close()
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("open took %v while another writer held the WAL lock", elapsed)
+	}
+	var count int
+	if err := second.QueryRowContext(ctx, "SELECT COUNT(*) FROM deposits").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("saw %d uncommitted deposits", count)
+	}
+}
+
+func TestOpenWaitsForWriterWhenColumnMissing(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	first, _, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer first.Close()
+	if _, err := first.ExecContext(ctx, "ALTER TABLE accounts DROP COLUMN account_type"); err != nil {
+		t.Fatal(err)
+	}
+	writer, err := first.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A deferred snapshot cannot upgrade while another writer is active.
+	// Open must wait for the writer and retry the migration.
+	released := make(chan error, 1)
+	time.AfterFunc(100*time.Millisecond, func() { released <- writer.Rollback() })
+	second, _, err := Open(path)
+	releaseErr := <-released
+	if err != nil {
+		t.Fatalf("open with missing column: %v", err)
+	}
+	defer second.Close()
+	if releaseErr != nil {
+		t.Fatal(releaseErr)
+	}
+	if n := countCol(columnNames(t, second, "accounts"), "account_type"); n != 1 {
+		t.Fatalf("account_type count = %d, want 1", n)
 	}
 }
