@@ -227,25 +227,52 @@ func TestHoldingBulkUpdateEmpty(t *testing.T) {
 	}
 }
 
+func seedSecondStock(t *testing.T, sr *repositories.StockRepository, gr *repositories.GroupRepository) uuidx.UUID {
+	t.Helper()
+	ctx := context.Background()
+	g, err := gr.Create(ctx, "그룹2", 0)
+	if err != nil {
+		t.Fatalf("create second group: %v", err)
+	}
+	s, err := sr.Create(ctx, "AAPL", g.ID)
+	if err != nil {
+		t.Fatalf("create second stock: %v", err)
+	}
+	return s.ID
+}
+
 func TestHoldingListAll(t *testing.T) {
 	ar, sr, gr, hr := newHoldingRepo(t)
 	ctx := context.Background()
 
-	aid1, sid1, _ := seedHolding(t, ar, sr, gr, hr)
-
-	g2, _ := gr.Create(ctx, "그룹2", 0)
-	s2, _ := sr.Create(ctx, "AAPL", g2.ID)
-	acc2, _ := ar.Create(ctx, "계좌2", numeric.Zero)
-	_, _ = hr.Create(ctx, acc2.ID, s2.ID, numeric.FromInt(5))
-	_ = sid1
-	_ = aid1
+	aid, sid, hid := seedHolding(t, ar, sr, gr, hr)
+	other, err := ar.Create(ctx, "계좌2", numeric.Zero)
+	if err != nil {
+		t.Fatalf("create second account: %v", err)
+	}
+	secondStock := seedSecondStock(t, sr, gr)
+	second, err := hr.Create(ctx, other.ID, secondStock, numeric.FromInt(5))
+	if err != nil {
+		t.Fatalf("create second holding: %v", err)
+	}
 
 	all, err := hr.ListAll(ctx)
 	if err != nil {
 		t.Fatalf("ListAll: %v", err)
 	}
-	if len(all) < 2 {
-		t.Errorf("expected ≥2 holdings, got %d", len(all))
+	want := map[uuidx.UUID]struct{ account, stock uuidx.UUID }{
+		hid:       {aid, sid},
+		second.ID: {other.ID, secondStock},
+	}
+	if len(all) != len(want) {
+		t.Fatalf("got %d holdings, want %d", len(all), len(want))
+	}
+	for _, h := range all {
+		expected, ok := want[h.ID]
+		if !ok || h.AccountID != expected.account || h.StockID != expected.stock {
+			t.Fatalf("unexpected or duplicate holding: %+v", h)
+		}
+		delete(want, h.ID)
 	}
 }
 
@@ -253,22 +280,24 @@ func TestHoldingGetAggregatedByStock(t *testing.T) {
 	ar, sr, gr, hr := newHoldingRepo(t)
 	ctx := context.Background()
 
-	g, _ := gr.Create(ctx, "그룹", 0)
-	s, _ := sr.Create(ctx, "005930", g.ID)
-	acc1, _ := ar.Create(ctx, "계좌1", numeric.Zero)
-	acc2, _ := ar.Create(ctx, "계좌2", numeric.Zero)
-	_, _ = hr.Create(ctx, acc1.ID, s.ID, numeric.FromInt(10))
-	_, _ = hr.Create(ctx, acc2.ID, s.ID, numeric.FromInt(5))
+	aid, sid, _ := seedHolding(t, ar, sr, gr, hr)
+	other, err := ar.Create(ctx, "계좌2", numeric.Zero)
+	if err != nil {
+		t.Fatalf("create second account: %v", err)
+	}
+	if _, err := hr.Create(ctx, other.ID, sid, numeric.FromInt(5)); err != nil {
+		t.Fatalf("create second holding: %v", err)
+	}
+	secondStock := seedSecondStock(t, sr, gr)
+	if _, err := hr.Create(ctx, aid, secondStock, numeric.FromInt(7)); err != nil {
+		t.Fatalf("create holding for second stock: %v", err)
+	}
 
 	agg, err := hr.GetAggregatedByStock(ctx)
 	if err != nil {
 		t.Fatalf("GetAggregatedByStock: %v", err)
 	}
-	total, ok := agg[s.ID]
-	if !ok {
-		t.Fatal("stock not in aggregated map")
-	}
-	if total.String() != "15" {
-		t.Errorf("aggregated qty = %q, want 15", total.String())
+	if len(agg) != 2 || agg[sid].String() != "15" || agg[secondStock].String() != "7" {
+		t.Errorf("aggregated quantities = %v, want %s:15 and %s:7", agg, sid, secondStock)
 	}
 }
