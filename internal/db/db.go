@@ -40,21 +40,20 @@ var addedColumns = []struct{ table, column, columnType string }{
 	{"order_executions", "account_name", "TEXT"},
 }
 
-// migrate applies idempotent ALTER TABLE ADD COLUMN for every entry in
-// addedColumns that is not already present. Safe to run on every Open.
+// migrate commits the embedded schema and all legacy column additions together.
+// Keep every lookup on tx because the pool has only one connection.
 func migrate(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("db: begin migration: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	if _, err := tx.ExecContext(ctx, schemaSQL); err != nil {
+		return fmt.Errorf("db: create tables: %w", err)
+	}
 	for _, ac := range addedColumns {
-		// A Go-era table (e.g. order_executions) is absent from a legacy
-		// Peewee-only DB; schema.sql creates it with the new columns already on
-		// Open, so there is nothing to ALTER. Skip rather than error.
-		present, err := hasTable(ctx, db, ac.table)
-		if err != nil {
-			return err
-		}
-		if !present {
-			continue
-		}
-		has, err := hasColumn(ctx, db, ac.table, ac.column)
+		has, err := hasColumn(ctx, tx, ac.table, ac.column)
 		if err != nil {
 			return err
 		}
@@ -62,52 +61,27 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			continue
 		}
 		stmt := fmt.Sprintf("ALTER TABLE %q ADD COLUMN %q %s", ac.table, ac.column, ac.columnType)
-		if _, err := db.ExecContext(ctx, stmt); err != nil {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("db: add column %s.%s: %w", ac.table, ac.column, err)
 		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("db: commit migration: %w", err)
 	}
 	return nil
 }
 
-// hasTable reports whether the named table exists in the database.
-func hasTable(ctx context.Context, db *sql.DB, table string) (bool, error) {
-	var name string
+// Match SQLite's ASCII case-insensitive identifier comparison.
+func hasColumn(ctx context.Context, db sqlc.DBTX, table, column string) (bool, error) {
+	var exists bool
 	err := db.QueryRowContext(ctx,
-		"SELECT name FROM sqlite_master WHERE type='table' AND name=?", table,
-	).Scan(&name)
-	if err == sql.ErrNoRows {
-		return false, nil
-	}
-	if err != nil {
-		return false, fmt.Errorf("db: lookup table %s: %w", table, err)
-	}
-	return true, nil
-}
-
-// hasColumn reports whether table already has the named column.
-func hasColumn(ctx context.Context, db *sql.DB, table, column string) (bool, error) {
-	rows, err := db.QueryContext(ctx, fmt.Sprintf("PRAGMA table_info(%q)", table))
+		"SELECT EXISTS (SELECT 1 FROM pragma_table_info(?) WHERE name = ? COLLATE NOCASE)",
+		table, column,
+	).Scan(&exists)
 	if err != nil {
 		return false, fmt.Errorf("db: table_info(%s): %w", table, err)
 	}
-	defer func() { _ = rows.Close() }()
-	for rows.Next() {
-		var (
-			cid     int
-			name    string
-			ctype   string
-			notnull int
-			dflt    sql.NullString
-			pk      int
-		)
-		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
-			return false, fmt.Errorf("db: scan table_info(%s): %w", table, err)
-		}
-		if name == column {
-			return true, nil
-		}
-	}
-	return false, rows.Err()
+	return exists, nil
 }
 
 // DefaultPath resolves the database path the same way the Python app does:
@@ -175,10 +149,6 @@ func Open(path string) (*sql.DB, *sqlc.Queries, error) {
 	// SQLite with WAL tolerates one writer; a single connection avoids
 	// "database is locked" under concurrent writes from the web layer.
 	sqlDB.SetMaxOpenConns(1)
-	if _, err := sqlDB.ExecContext(context.Background(), schemaSQL); err != nil {
-		_ = sqlDB.Close()
-		return nil, nil, fmt.Errorf("db: create tables: %w", err)
-	}
 	if err := migrate(context.Background(), sqlDB); err != nil {
 		_ = sqlDB.Close()
 		return nil, nil, err
@@ -216,10 +186,6 @@ func OpenMemory() (*sql.DB, *sqlc.Queries, error) {
 		return nil, nil, err
 	}
 	sqlDB.SetMaxOpenConns(1)
-	if _, err := sqlDB.ExecContext(context.Background(), schemaSQL); err != nil {
-		_ = sqlDB.Close()
-		return nil, nil, err
-	}
 	if err := migrate(context.Background(), sqlDB); err != nil {
 		_ = sqlDB.Close()
 		return nil, nil, err

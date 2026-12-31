@@ -3,6 +3,8 @@ package db
 import (
 	"context"
 	"database/sql"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	dbsqlc "github.com/kadragon/portfolio-manager/internal/db/sqlc"
@@ -209,5 +211,98 @@ CREATE TABLE "order_executions" (
 	rows, err := dbsqlc.New(sqlDB).ListRecentOrderExecutions(ctx, 1)
 	if err != nil || len(rows) != 1 || rows[0].ID != rowID || rows[0].OrderType.Valid || rows[0].Price != nil || rows[0].AccountID != nil || rows[0].AccountName.Valid {
 		t.Fatalf("expected legacy row with NULL order metadata, got %+v, %v", rows, err)
+	}
+}
+
+func TestOpenMixedCaseColumns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "legacy.db")
+	seed, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer seed.Close()
+	if _, err := seed.ExecContext(t.Context(), `
+		CREATE TABLE accounts (id TEXT PRIMARY KEY, Account_Type TEXT);
+		INSERT INTO accounts VALUES ('legacy', 'original');`); err != nil {
+		t.Fatal(err)
+	}
+
+	for pass := 1; pass <= 2; pass++ {
+		db, _, err := Open(path)
+		if err != nil {
+			t.Fatalf("open %d: %v", pass, err)
+		}
+		var value string
+		err = db.QueryRowContext(t.Context(),
+			"SELECT account_type FROM accounts WHERE id = 'legacy' AND cash_balance_usd IS NULL").Scan(&value)
+		db.Close()
+		if err != nil || value != "original" {
+			t.Fatalf("pass %d: account_type = %q, err = %v", pass, value, err)
+		}
+	}
+}
+
+func TestOpenMigrationRollback(t *testing.T) {
+	for _, tc := range []struct {
+		name, setup, wantErr, repair string
+	}{
+		{
+			"unique index",
+			`CREATE TABLE deposits (deposit_date TEXT);
+			 INSERT INTO deposits VALUES ('2000-01-01'), ('2000-01-01');`,
+			"db: create tables",
+			"DELETE FROM deposits WHERE rowid = 2",
+		},
+		{
+			// STRICT accepts order_type TEXT but rejects the subsequent DECIMAL price.
+			"late alter",
+			"CREATE TABLE order_executions (created_at TEXT) STRICT",
+			"db: add column order_executions.price",
+			"DROP TABLE order_executions",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "legacy.db")
+			seed, err := sql.Open("sqlite", path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer seed.Close()
+			if _, err := seed.ExecContext(t.Context(), `
+				CREATE TABLE accounts (id TEXT PRIMARY KEY);
+				INSERT INTO accounts VALUES ('legacy');`+tc.setup); err != nil {
+				t.Fatal(err)
+			}
+
+			db, q, err := Open(path)
+			if db != nil || q != nil || err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("expected no handles and %q, got db=%v q=%v err=%v", tc.wantErr, db, q, err)
+			}
+			var created int
+			if err := seed.QueryRowContext(t.Context(),
+				"SELECT count(*) FROM sqlite_schema WHERE name IN ('groups', 'stockmodel_ticker')").Scan(&created); err != nil {
+				t.Fatal(err)
+			}
+			if created != 0 {
+				t.Errorf("%d schema objects survived failed open", created)
+			}
+			if cols := columnNames(t, seed, "accounts"); len(cols) != 1 || cols[0] != "id" {
+				t.Errorf("accounts changed after failed open: %v", cols)
+			}
+
+			if _, err := seed.ExecContext(t.Context(), tc.repair); err != nil {
+				t.Fatal(err)
+			}
+			db, _, err = Open(path)
+			if err != nil {
+				t.Fatalf("retry: %v", err)
+			}
+			defer db.Close()
+			var id string
+			if err := db.QueryRowContext(t.Context(),
+				"SELECT id FROM accounts WHERE account_type IS NULL").Scan(&id); err != nil || id != "legacy" {
+				t.Fatalf("retry: id = %q, err = %v", id, err)
+			}
+		})
 	}
 }
