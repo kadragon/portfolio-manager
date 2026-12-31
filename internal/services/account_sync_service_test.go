@@ -659,7 +659,6 @@ func TestKisEmptySnapshotError_Error(t *testing.T) {
 }
 
 func TestLogEvent_WritesFile(t *testing.T) {
-	// Exercise logEvent + rotateIfNeeded (small file → no rotation) via a successful sync.
 	logPath := t.TempDir() + "/sync.log"
 	account := makeTestAccount()
 
@@ -682,8 +681,15 @@ func TestLogEvent_WritesFile(t *testing.T) {
 	if readErr != nil {
 		t.Fatalf("log file not written: %v", readErr)
 	}
-	if len(data) == 0 {
-		t.Error("log file is empty")
+	var entry struct {
+		AccountID string `json:"account_id"`
+		Event     string `json:"event"`
+	}
+	if err := json.Unmarshal(data, &entry); err != nil {
+		t.Fatalf("decode sync log: %v", err)
+	}
+	if entry.AccountID != account.ID.String() || entry.Event != "sync_success" {
+		t.Errorf("want sync_success for account %s, got %+v", account.ID.String(), entry)
 	}
 }
 
