@@ -7,11 +7,13 @@ import (
 	"context"
 	"database/sql"
 	_ "embed"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 
-	_ "modernc.org/sqlite" // registers the sqlite3 driver
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/kadragon/portfolio-manager/internal/db/sqlc"
 )
@@ -40,20 +42,41 @@ var addedColumns = []struct{ table, column, columnType string }{
 	{"order_executions", "account_name", "TEXT"},
 }
 
-// migrate commits the embedded schema and all legacy column additions together.
-// Keep every lookup on tx because the pool has only one connection.
+// Pin the connection so only migration can use BEGIN DEFERRED. Normal BeginTx
+// calls still reserve the writer immediately via the DSN.
 func migrate(ctx context.Context, db *sql.DB) error {
-	tx, err := db.BeginTx(ctx, nil)
+	conn, err := db.Conn(ctx)
 	if err != nil {
+		return fmt.Errorf("db: migration connection: %w", err)
+	}
+	defer func() { _ = conn.Close() }()
+
+	// A current schema needs only a read snapshot, even with another WAL writer.
+	err = runMigration(ctx, conn, "BEGIN DEFERRED")
+	if e, ok := errors.AsType[*sqlite.Error](err); ok && e.Code()&0xff == sqlite3.SQLITE_BUSY {
+		// An actual schema change may fail to upgrade a stale snapshot. Wait
+		// for the writer under busy_timeout, then recheck from a fresh snapshot.
+		return runMigration(ctx, conn, "BEGIN IMMEDIATE")
+	}
+	return err
+}
+
+func runMigration(ctx context.Context, conn *sql.Conn, begin string) error {
+	if _, err := conn.ExecContext(ctx, begin); err != nil {
 		return fmt.Errorf("db: begin migration: %w", err)
 	}
-	defer func() { _ = tx.Rollback() }()
+	committed := false
+	defer func() {
+		if !committed {
+			_, _ = conn.ExecContext(context.Background(), "ROLLBACK")
+		}
+	}()
 
-	if _, err := tx.ExecContext(ctx, schemaSQL); err != nil {
+	if _, err := conn.ExecContext(ctx, schemaSQL); err != nil {
 		return fmt.Errorf("db: create tables: %w", err)
 	}
 	for _, ac := range addedColumns {
-		has, err := hasColumn(ctx, tx, ac.table, ac.column)
+		has, err := hasColumn(ctx, conn, ac.table, ac.column)
 		if err != nil {
 			return err
 		}
@@ -61,13 +84,14 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			continue
 		}
 		stmt := fmt.Sprintf("ALTER TABLE %q ADD COLUMN %q %s", ac.table, ac.column, ac.columnType)
-		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+		if _, err := conn.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("db: add column %s.%s: %w", ac.table, ac.column, err)
 		}
 	}
-	if err := tx.Commit(); err != nil {
+	if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
 		return fmt.Errorf("db: commit migration: %w", err)
 	}
+	committed = true
 	return nil
 }
 
